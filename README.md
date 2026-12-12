@@ -34,10 +34,33 @@ from churn.simulate import simulate
 data = simulate("tariff_steps", n=10_000, unobserved=0.5)
 ```
 
-Run the α/β network across all scenarios (results go to `results/`):
+## Models
+
+| Model | Monotone in ΔP | Per-policy β |
+|---|---|---|
+| `AlphaBetaModel`: the α/β network (the method) | by construction | yes, always > 0 |
+| `ChurnGLM`: logistic GLM with ΔP × feature interactions | no | yes, can be < 0 |
+| `MonotoneGBM`: gradient boosting with a monotone constraint on ΔP | by constraint | no |
+
+All share `fit(X, dP, y)` and `predict_proba(X, dP)`.
+
+Run all models across all scenarios (results go to `results/`):
 
 ```bash
 uv run python scripts/run_scenarios.py --reps 2
+```
+
+## Plausibility check
+
+`dml_check` estimates the average price effect with double ML, an independent method,
+and compares it with a fitted model. It is a check, not a model: if the model's average
+slope falls outside the DML interval, something may be wrong, for example a confounder
+missing from X. Agreement does not prove correctness: if a confounder is missing from X,
+the check is biased the same way.
+
+```python
+from churn.dml_check import dml_check
+print(dml_check(X, dP, y, model=fitted_model))
 ```
 
 Before trusting an estimated β on real data, check how much price variation is left
