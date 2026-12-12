@@ -17,7 +17,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "ipykernel>=7.3.0",
+    "nbconvert>=7.17.2",
+    "nbformat>=5.11.1",
+    "pytest",
+]
 
 [build-system]
 requires = ["hatchling"]
