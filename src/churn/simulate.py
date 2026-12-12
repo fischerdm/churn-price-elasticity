@@ -2,7 +2,7 @@
 
 The data-generating process mirrors the model:
 
-    p(lapse | X, dP) = sigmoid(alpha(X) + beta(X) * dP),   beta(X) > 0
+    p(churn | X, dP) = sigmoid(alpha(X) + beta(X) * dP),   beta(X) > 0
 
 and the price change dP is *confounded*: it depends on X (claims, bonus-malus,
 policy age), and the same features also shift alpha. A model that leaves these
@@ -44,8 +44,8 @@ def _sigmoid(z: np.ndarray) -> np.ndarray:
 
 
 def true_alpha(X: pd.DataFrame) -> np.ndarray:
-    """Baseline lapse log-odds: young drivers, new policies, monthly payers and
-    recent claimants lapse more. Nonlinear in age and policy age."""
+    """Baseline churn log-odds: young drivers, new policies, monthly payers and
+    recent claimants churn more. Nonlinear in age and policy age."""
     return (
         -2.3
         + 0.9 * np.exp(-(X["driver_age"] - 18) / 12)

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lapse.data import DEFAULT_RAW_PATH, check_no_leakage, parse_power_band, prepare
+from churn.data import DEFAULT_RAW_PATH, check_no_leakage, parse_power_band, prepare
 
 
 def _toy() -> pd.DataFrame:
@@ -46,7 +46,7 @@ def test_parse_power_band():
 
 @pytest.mark.skipif(not DEFAULT_RAW_PATH.exists(), reason="eudirectlapse.rda not exported")
 def test_eudirectlapse_loads():
-    from lapse.data import load_eudirectlapse
+    from churn.data import load_eudirectlapse
 
     d = prepare(load_eudirectlapse())
     assert len(d) == 23_060

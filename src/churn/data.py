@@ -1,4 +1,5 @@
-"""Loading renewal data and building (X, dP, y).
+"""Loading renewal data and building (X, dP, y), where y = 1 means the policy
+churned (was not renewed).
 
 The column names are parameters so the same pipeline works on any portfolio;
 the defaults match ``eudirectlapse`` from the R package CASdatasets.
@@ -39,7 +40,7 @@ EUDIRECT_CATEGORICAL = [
 
 
 @dataclass
-class LapseData:
+class ChurnData:
     """Model inputs. ``X`` holds features only: no dP, no prem_final."""
 
     X: pd.DataFrame
@@ -93,7 +94,7 @@ def check_no_leakage(feature_cols, forbidden) -> None:
 def prepare(
     df: pd.DataFrame,
     *,
-    target: str = "lapse",
+    target: str = "lapse",  # eudirectlapse's name for the 0/1 churn indicator
     prem_last: str = "prem_last",
     prem_final: str = "prem_final",
     numeric: list[str] | None = None,
@@ -101,7 +102,7 @@ def prepare(
     extra_cols: tuple[str, ...] = ("prem_last", "prem_final", "prem_market", "prem_pure"),
     include_log_prem_last: bool = True,
     one_hot: bool = True,
-) -> LapseData:
+) -> ChurnData:
     """Build (X, dP, y) from a renewal table.
 
     dP = prem_final / prem_last - 1. With ``one_hot=False``, categorical
@@ -131,4 +132,4 @@ def prepare(
     if prem_final in extra and "prem_market" in extra:
         extra["market_ratio"] = extra[prem_final] / extra["prem_market"]
 
-    return LapseData(X=X.reset_index(drop=True), dP=dP, y=y, extra=extra.reset_index(drop=True))
+    return ChurnData(X=X.reset_index(drop=True), dP=dP, y=y, extra=extra.reset_index(drop=True))

@@ -1,4 +1,4 @@
-"""Alpha/beta network: p(lapse) = sigmoid(alpha(X) + beta(X) * dP), beta > 0.
+"""Alpha/beta network: p(churn) = sigmoid(alpha(X) + beta(X) * dP), beta > 0.
 
 The trunk sees only X; dP enters only as the multiplier of beta. That makes
 every fitted curve monotone increasing in dP by construction.
@@ -157,8 +157,8 @@ class AlphaBetaModel:
     def predict_proba(self, X, dP) -> np.ndarray:
         return 1.0 / (1.0 + np.exp(-self.predict_logit(X, dP)))
 
-    def lapse_curve(self, X, dP_grid) -> np.ndarray:
-        """Lapse probability for each policy (rows) over a dP grid (columns)."""
+    def churn_curve(self, X, dP_grid) -> np.ndarray:
+        """Churn probability for each policy (rows) over a dP grid (columns)."""
         alpha, beta = self.predict_alpha_beta(X)
         eta = alpha[:, None] + beta[:, None] * np.asarray(dP_grid)[None, :]
         return 1.0 / (1.0 + np.exp(-eta))

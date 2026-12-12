@@ -1,6 +1,6 @@
 import numpy as np
 
-from lapse.simulate import FEATURES, simulate
+from churn.simulate import FEATURES, simulate
 
 
 def test_shapes_and_ranges():
@@ -9,7 +9,7 @@ def test_shapes_and_ranges():
     assert len(d) == len(d.dP) == len(d.alpha) == len(d.beta) == 5_000
     assert set(np.unique(d.y)) <= {0, 1}
     assert (d.beta > 0).all()
-    assert 0.05 < d.y.mean() < 0.25  # realistic lapse rate
+    assert 0.05 < d.y.mean() < 0.25  # realistic churn rate
 
 
 def test_reproducible():

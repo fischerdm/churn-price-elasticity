@@ -1,6 +1,6 @@
 # churn-price-elasticity
 
-Monotone lapse-probability curves vs. price change for insurance renewals.
+Monotone churn-probability curves vs. price change for insurance renewals.
 See [APPROACH.md](APPROACH.md) for the method.
 
 ## Setup

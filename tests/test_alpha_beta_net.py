@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from lapse.models.alpha_beta_net import AlphaBetaModel, AlphaBetaNet
-from lapse.simulate import simulate
+from churn.models.alpha_beta_net import AlphaBetaModel, AlphaBetaNet
+from churn.simulate import simulate
 
 
 @pytest.fixture(scope="module")
@@ -27,7 +27,7 @@ def test_parameter_recovery(fitted):
 
 def test_curves_monotone_for_every_policy(fitted):
     model, test = fitted
-    curves = model.lapse_curve(test.X, np.linspace(-0.5, 0.8, 50))
+    curves = model.churn_curve(test.X, np.linspace(-0.5, 0.8, 50))
     assert (np.diff(curves, axis=1) > 0).all()
 
 
