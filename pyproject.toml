@@ -1,7 +1,7 @@
 [project]
-name = "lapse"
+name = "churn"
 version = "0.1.0"
-description = "Monotone lapse-probability curves vs. price change via an alpha/beta network"
+description = "Monotone churn-probability curves vs. price change via an alpha/beta network"
 requires-python = ">=3.10,<3.13"
 dependencies = [
     # Intel macOS: PyTorch's last x86_64 wheels are 2.2.2, which need numpy<2.
@@ -17,14 +17,19 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "ipykernel>=7.3.0",
+    "nbconvert>=7.17.2",
+    "nbformat>=5.11.1",
+    "pytest",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/lapse"]
+packages = ["src/churn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

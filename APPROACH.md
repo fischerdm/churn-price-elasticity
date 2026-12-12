@@ -1,9 +1,10 @@
-# Lapse Probability vs. Price Change: Structured ML Approach
+# Churn Probability vs. Price Change: Structured ML Approach
 
 ## Goal
 
-Estimate the probability that an insurance policy lapses at renewal as a function of the
-price change ΔP. The curve must be **monotonically increasing in ΔP** for every policy.
+Estimate the probability that a customer churns at renewal (does not renew the policy) as a
+function of the price change ΔP. The curve must be **monotonically increasing in ΔP** for every
+policy.
 At the same time, level and price sensitivity should vary flexibly with policy and customer
 features X.
 
@@ -12,11 +13,11 @@ features X.
 We use a logistic curve whose parameters are learned by an ML model:
 
 $$
-p(\text{lapse} \mid X, \Delta P) = \sigma\big(\alpha(X) + \beta(X)\cdot \Delta P\big),
+p(\text{churn} \mid X, \Delta P) = \sigma\big(\alpha(X) + \beta(X)\cdot \Delta P\big),
 \qquad \beta(X) = \operatorname{softplus}\big(z_\beta(X)\big) > 0
 $$
 
-- **α(X)** is the baseline lapse level (log-odds at ΔP = 0).
+- **α(X)** is the baseline churn level (log-odds at ΔP = 0).
 - **β(X)** is the policy-specific price sensitivity (elasticity in log-odds).
 - **ΔP** is the relative price change: `prem_final / prem_last - 1`.
 
@@ -96,7 +97,7 @@ portfolio of a European direct insurer, with about 23k policies.
 
 | Purpose        | Columns (verify after loading)                                   |
 |----------------|------------------------------------------------------------------|
-| Target         | `lapse`                                                          |
+| Target         | `lapse` (the dataset's name for the 0/1 churn indicator)          |
 | Price          | `prem_last`, `prem_final` → ΔP                                   |
 | Market         | `prem_market` → competitiveness `prem_final / prem_market`       |
 | Risk           | `prem_pure` (expected claims cost, used for profit optimization) |
@@ -111,7 +112,7 @@ recovers the true parameters.
 ## Main pitfall: confounding
 
 Price changes are not random. They are driven by risk (claims, bonus-malus), and these
-drivers also affect lapse behavior. As a result, a naive β is biased.
+drivers also affect churn behavior. As a result, a naive β is biased.
 
 Mitigations:
 
@@ -140,10 +141,10 @@ Mitigations:
 ## Proposed repo layout
 
 ```
-lapse-elasticity/
+churn-price-elasticity/
 ├── pyproject.toml          # torch, lightgbm, pandas, pyreadr, scikit-learn
 ├── data/                   # raw/ (eudirectlapse.rda), processed/
-├── src/lapse/
+├── src/churn/
 │   ├── data.py             # loading, feature engineering, ΔP
 │   ├── simulate.py         # synthetic data with known α, β
 │   ├── models/
@@ -159,7 +160,7 @@ lapse-elasticity/
 ## Roadmap
 
 1. Build the simulation and the α/β network, and show that parameters are recovered.
-2. Load `eudirectlapse` and do EDA: ΔP distribution and lapse rate by ΔP bucket.
+2. Load `eudirectlapse` and do EDA: ΔP distribution and churn rate by ΔP bucket.
 3. Fit the baselines: GLM and monotone LightGBM.
 4. Train the α/β network on real data, with and without debiasing.
 5. Compare the models and build the price-optimization demo.
