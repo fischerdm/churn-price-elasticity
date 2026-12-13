@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+Guidance for Claude Code in this repo. The method is described in [APPROACH.md](APPROACH.md),
+usage in [README.md](README.md). Read APPROACH.md before changing a model.
+
+## Goal
+
+A reusable method for pricing teams: monotone churn-probability curves vs. price change
+(ΔP), validated across simulated scenarios. `eudirectlapse` is one example dataset, not
+the target.
+
+## Non-negotiables
+
+- **Monotonicity is guaranteed by construction.** Churn probability must be non-decreasing
+  in ΔP for every policy. Never trade this for lower bias. A debiasing idea is only
+  acceptable if it keeps the structure η = α(X) + β(X)·ΔP with β > 0 (softplus).
+- **ΔP never enters the trunk.** ΔP appears only as the multiplier of β. Watch for hidden
+  leakage: at most one premium level in X (see APPROACH.md, 'Critical rule').
+- **Causal ML (DML etc.) is a check, not the core.** Use it to sanity-check the α/β
+  results (e.g. average effects), and explain it plainly.
+- **Flag large β biases.** β feeds price optimization, so report bias per scenario
+  rather than only aggregate fit.
+
+## Terminology
+
+Say 'churn' everywhere (code, docs, plots). Use 'lapse' only for names that come from the
+dataset itself (e.g. `eudirectlapse`, its column names).
+
+## Commands
+
+```bash
+uv sync                                            # install (Python 3.11, see .python-version)
+uv run pytest                                      # all tests
+uv run python scripts/run_scenarios.py --reps 2    # scenario sweep → results/scenario_sweep.{csv,md}
+uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --models alpha_beta_net --no-dml
+```
+
+Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.
+
+## Layout
+
+- `src/churn/models/`: `alpha_beta_net.py` (main model), `glm.py`, `gbm_monotone.py` (baselines)
+- `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β
+- `src/churn/evaluate.py`: multi-model sweep and summaries
+- `src/churn/dml_check.py`: DML plausibility check
+- `src/churn/diagnostics.py`, `src/churn/data.py`: identification checks, data loading
+- `results/`: committed sweep outputs; regenerate them when model behaviour changes
+
+## Workflow
+
+- One feature branch per modeling approach (`feature/<approach>`), never work on main.
+- Add or extend tests in `tests/` with every model change; all tests pass before a PR.
+- When a step is finished: update README/results if affected, then commit and open a PR.
