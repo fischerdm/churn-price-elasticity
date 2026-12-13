@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 
 from churn.diagnostics import identification_check
 from churn.evaluate import evaluate_on_truth
@@ -31,6 +31,16 @@ def test_true_curves_match_true_proba():
     curves = d.true_curves([-0.1, 0.0, 0.2])
     np.testing.assert_allclose(curves[:, 1], 1 / (1 + np.exp(-d.alpha)))
     assert (np.diff(curves, axis=1) > 0).all()
+
+
+@pytest.mark.parametrize("scenario, lo, hi", [("baseline", 0.8, 1.0), ("interacting_beta", 0.0, 0.3),
+                                              ("u_shaped_beta", 0.0, 0.3)])
+def test_beta_linearity(scenario, lo, hi):
+    # Share of beta's variance a linear function of X explains: high for the smooth
+    # default, low for the scenarios meant to need a flexible learner.
+    d = simulate(scenario, n=20_000, seed=0)
+    r2 = LinearRegression().fit(d.X, d.beta).score(d.X, d.beta)
+    assert lo <= r2 <= hi
 
 
 def test_overrides_and_validation():

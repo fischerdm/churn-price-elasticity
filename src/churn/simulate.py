@@ -39,7 +39,7 @@ FEATURES = [
 ]
 
 PRICE_DESIGNS = ("gaussian", "randomized", "tariff_steps")
-BETA_KINDS = ("smooth", "constant", "segments", "wide")
+BETA_KINDS = ("smooth", "constant", "segments", "wide", "interacting", "u_shaped")
 RESPONSES = ("linear", "asymmetric", "threshold", "saturating")
 
 
@@ -90,6 +90,12 @@ SCENARIOS: dict[str, ScenarioConfig] = {
         ScenarioConfig("constant_beta", "Every policy has the same price sensitivity", beta_kind="constant"),
         ScenarioConfig("segment_beta", "Price sensitivity jumps between segments", beta_kind="segments"),
         ScenarioConfig("wide_beta", "Price sensitivity varies over more than an order of magnitude", beta_kind="wide"),
+        # Beta that a linear function of X cannot describe (R^2 of a linear fit below 0.2):
+        # tests whether a flexible learner for beta pays off.
+        ScenarioConfig("interacting_beta", "Price sensitivity driven by feature interactions, little main effect",
+                       beta_kind="interacting"),
+        ScenarioConfig("u_shaped_beta", "Price sensitivity non-monotone in driver age and policy age",
+                       beta_kind="u_shaped"),
         ScenarioConfig("small_n", "Small portfolio: 3,000 policies", n=3_000),
         ScenarioConfig("rare_churn", "Base churn rate around 4%", alpha_shift=-1.3),
         ScenarioConfig("asymmetric", "Misspecified: decreases matter only 30% as much as increases", response="asymmetric"),
@@ -170,6 +176,19 @@ def true_beta(X: pd.DataFrame, kind: str = "smooth") -> np.ndarray:
         b = 3.0 + 4.0 * (age < 35) + 2.0 * urban - 1.0 * (pa > 5)
     elif kind == "wide":  # roughly 0.5-25
         b = 2.5 * np.exp((40 - age) / 18 + 0.8 * urban - 0.15 * np.minimum(pa, 10) + 0.5)
+    elif kind == "interacting":  # roughly 3.5-11; mostly interactions, weak main effects
+        young = _sigmoid((32 - age) / 3)
+        b = (
+            3.5
+            + 8.0 * young * urban  # young urban drivers shop around
+            + 6.0 * (1 - young) * (1 - urban) * np.exp(-pa / 2)  # older rural customers, but only when new
+        )
+    elif kind == "u_shaped":  # roughly 1-10; non-monotone in age and tenure
+        b = (
+            1.0
+            + 4.0 * np.minimum(((age - 48) / 16) ** 2, 1.5)  # young drivers and retirees most sensitive
+            + 3.0 * np.exp(-(((pa - 3) / 1.5) ** 2))  # peak in years 2-4, when introductory discounts end
+        )
     else:
         raise ValueError(f"unknown beta kind {kind!r}")
     return b.to_numpy(dtype=np.float64)
