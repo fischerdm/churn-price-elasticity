@@ -12,6 +12,14 @@ Metrics that do not assume the model's functional form is right:
                 ame_rel_err compares estimated and true
   - nonmonotone_share: share of policies whose predicted curve decreases
                 somewhere on the grid (0 for monotone-by-construction models)
+  - regret:     the tariff decision. Each policy's price change is chosen to
+                maximize expected value (1 - p(dP)) * (margin + value + dP)
+                on a grid of allowed changes, once with the model's curve and
+                once with the true one; both are scored with the true curve.
+                regret = share of the achievable gain over 'no change' that is
+                lost by using the model (0 = perfect, 1 = no better than no
+                change, > 1 = worse). A deliberately simple stand-in for a
+                pricing team's optimizer.
 """
 
 from __future__ import annotations
@@ -33,6 +41,29 @@ def predicted_curves(model, X, dP_grid) -> np.ndarray:
     """Churn probability for each policy (rows) over a dP grid (columns)."""
     n = len(X)
     return np.column_stack([model.predict_proba(X, np.full(n, g)) for g in np.asarray(dP_grid)])
+
+
+DECISION_GRID = np.linspace(-0.15, 0.25, 41)  # allowed price changes for the tariff decision
+MARGIN, RETENTION_VALUE = 0.05, 1.5  # this year's margin and the future value of a retained customer, in premiums
+
+
+def decision_regret(model, test: SimulatedData, grid=DECISION_GRID, margin: float = MARGIN,
+                    value: float = RETENTION_VALUE) -> dict:
+    """Profit lost by optimizing prices with the model's curves instead of the true ones."""
+    grid = np.asarray(grid)
+    gain = margin + value + grid[None, :]
+    true_val = (1.0 - test.true_curves(grid)) * gain
+    model_val = (1.0 - predicted_curves(model, test.X, grid)) * gain
+    rows = np.arange(len(test))
+    best_true, best_model = true_val.argmax(axis=1), model_val.argmax(axis=1)
+    v_opt = true_val[rows, best_true].sum()
+    v_model = true_val[rows, best_model].sum()
+    v_none = true_val[:, np.argmin(np.abs(grid))].sum()
+    return {
+        "regret": float((v_opt - v_model) / (v_opt - v_none)) if v_opt > v_none else np.nan,
+        "price_gap": float(np.mean(np.abs(grid[best_model] - grid[best_true]))),  # mean |chosen - optimal| dP
+        "opt_at_bound": float(np.mean((best_true == 0) | (best_true == len(grid) - 1))),
+    }
 
 
 def evaluate_on_truth(model, test: SimulatedData, *, delta: float = 0.10, n_grid: int = 25,
@@ -57,7 +88,10 @@ def evaluate_on_truth(model, test: SimulatedData, *, delta: float = 0.10, n_grid
         "ame_true": ame_true,
         "ame_hat": ame_hat,
         "ame_rel_err": (ame_hat - ame_true) / ame_true,
+        **decision_regret(model, test),
     }
+    if hasattr(model, "c_"):
+        out.update(ab_c=float(model.c_), ab_c_raw=float(model.c_raw_), ab_c_se=float(model.c_se_))
 
     if hasattr(model, "predict_alpha_beta"):
         alpha_hat, beta_hat = model.predict_alpha_beta(test.X)
@@ -79,7 +113,9 @@ def true_average_slope(data: SimulatedData, delta: float = 0.01) -> float:
 def fit_and_score(factory: Callable[[], object], train: SimulatedData, test: SimulatedData) -> dict:
     """Fit one model and score it; also returns its average slope on the training data."""
     t0 = time.time()
-    model = factory().fit(train.X, train.dP, train.y)
+    model = factory()
+    extra = {"test_offset": train.test_offset, "in_test": train.in_test} if getattr(model, "needs_test", False) else {}
+    model = model.fit(train.X, train.dP, train.y, **extra)
     out = {"fit_seconds": time.time() - t0, **evaluate_on_truth(model, test)}
     out["model_slope"] = model_average_slope(model, train.X, train.dP)
     return out
@@ -110,7 +146,7 @@ def run_sweep(models: Callable[[], object] | Mapping[str, Callable[[], object]],
     try:
         for sc in scenarios:
             cfg = SCENARIOS[sc] if isinstance(sc, str) else sc
-            test = simulate(cfg, n=n_test, seed=10_000 + seed)
+            test = simulate(cfg, n=n_test, seed=10_000 + seed, test_share=0.0)  # score without test arms
             for rep in range(n_reps):
                 train = simulate(cfg, seed=seed + rep)
                 shared = {"scenario": cfg.name, "rep": rep, "n_train": len(train),
@@ -147,7 +183,7 @@ def run_sweep(models: Callable[[], object] | Mapping[str, Callable[[], object]],
 def summarize_sweep(results: pd.DataFrame) -> pd.DataFrame:
     """Mean over repetitions per scenario and model, in scenario order."""
     cols = [c for c in ["churn_rate", "ident_r2", "curve_mae", "nonmonotone_share", "ame_true", "ame_rel_err",
-                        "dml_rel_err", "dml_agrees", "corr_alpha", "corr_beta", "share_beta_negative",
+                        "dml_rel_err", "dml_agrees", "regret", "price_gap", "ab_c", "ab_c_se", "corr_alpha", "corr_beta", "share_beta_negative",
                         "beta_rel_rmse", "beta_mean_ratio", "log_loss", "auc"] if c in results]
     order = {name: i for i, name in enumerate(results["scenario"].unique())}
     out = results.groupby(["scenario", "model"], sort=False)[cols].mean()

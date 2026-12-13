@@ -10,6 +10,9 @@ simulator is configurable along independent settings:
 - response:       the true shape of churn in dP. ``linear`` matches the model;
                   the others test misspecification (all stay monotone)
 - size / level:   number of policies, base churn rate
+- A/B test:       a share of policies gets a randomized price arm on top of
+                  the tariff (-spread, 0, +spread); the arm is recorded in
+                  ``test_offset``, as it would be in a real test
 
 The truth is
 
@@ -62,6 +65,9 @@ class ScenarioConfig:
     beta_kind: str = "smooth"
     beta_scale: float = 1.0
     response: str = "linear"
+    # A/B price test: share of policies in the test and the size of its arms
+    test_share: float = 0.0
+    test_spread: float = 0.05
 
     def __post_init__(self):
         for value, allowed in [
@@ -114,6 +120,8 @@ class SimulatedData:
     beta: np.ndarray  # true sensitivity multiplier in g(dP; beta); the slope for a linear response
     latent: np.ndarray = field(repr=False)  # unobserved confounder U (never in X)
     config: ScenarioConfig = field(default_factory=ScenarioConfig)
+    in_test: np.ndarray | None = field(default=None, repr=False)  # in the A/B test (any arm, including 0)
+    test_offset: np.ndarray | None = field(default=None, repr=False)  # randomized arm, 0 outside the test
 
     def __len__(self) -> int:
         return len(self.y)
@@ -284,9 +292,17 @@ def simulate(scenario: str | ScenarioConfig = "baseline", *, n: int | None = Non
     )
 
     dP = _price_change(cfg, X, U, rng)
+    in_test, test_offset = np.zeros(n, dtype=bool), np.zeros(n)
+    if cfg.test_share > 0:
+        # Separate stream, so adding a test leaves everything else in the portfolio unchanged.
+        trng = np.random.default_rng(None if seed is None else [seed, 7])
+        in_test = trng.random(n) < cfg.test_share
+        test_offset = np.where(in_test, trng.choice([-cfg.test_spread, 0.0, cfg.test_spread], n), 0.0)
+        dP = dP + test_offset
     alpha = true_alpha(X) + cfg.alpha_bm_evol * bm_evol + cfg.alpha_shift - 0.6 * cfg.unobserved * U
     beta = cfg.beta_scale * true_beta(X, cfg.beta_kind)
     p = _sigmoid(alpha + response_g(dP, beta, cfg.response))
     y = rng.binomial(1, p)
 
-    return SimulatedData(X=X, dP=dP, y=y, alpha=alpha, beta=beta, latent=U, config=cfg)
+    return SimulatedData(X=X, dP=dP, y=y, alpha=alpha, beta=beta, latent=U, config=cfg,
+                         in_test=in_test, test_offset=test_offset)

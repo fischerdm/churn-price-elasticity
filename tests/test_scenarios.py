@@ -99,3 +99,15 @@ def test_evaluation_scores_oracle_perfectly():
     assert m["curve_mae"] == pytest.approx(0, abs=1e-12)
     assert m["ame_rel_err"] == pytest.approx(0, abs=1e-12)
     assert m["corr_beta"] == pytest.approx(1) and m["beta_rel_rmse"] == pytest.approx(0, abs=1e-12)
+
+
+def test_ab_test_arms():
+    base = simulate("baseline", n=20_000, seed=0)
+    d = simulate("baseline", n=20_000, seed=0, test_share=0.1)
+    assert abs(d.in_test.mean() - 0.1) < 0.01
+    assert set(np.round(np.unique(d.test_offset[d.in_test]), 6)) == {-0.05, 0.0, 0.05}
+    assert (d.test_offset[~d.in_test] == 0).all()
+    # The test only adds its arm: tariff prices and everything else stay as without a test.
+    np.testing.assert_allclose(d.dP - d.test_offset, base.dP)
+    np.testing.assert_allclose(d.alpha, base.alpha)
+    assert not base.in_test.any()

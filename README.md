@@ -54,6 +54,17 @@ Run all models across all scenarios (results go to `results/`):
 uv run python scripts/run_scenarios.py --reps 2
 ```
 
+## A/B price tests
+
+`simulate(..., test_share=0.075)` puts a share of policies into a randomized price test
+(arms −5%, 0, +5% on top of the tariff). `ABCalibrated(learner)` fits any α/β learner on
+all data, then estimates one scale factor for β from the test arms only, which corrects
+bias that observational data cannot, including confounders missing from X. Its
+`c_se_` tells whether the test was large enough to be informative. Results and test-size
+findings: [results/ab_test/README.md](results/ab_test/README.md). The sweep reports
+`regret`, the share of the achievable profit gain lost when prices are optimized with the
+model instead of the truth.
+
 ## Plausibility check
 
 `dml_check` estimates the average price effect with double ML, an independent method,

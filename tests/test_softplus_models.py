@@ -87,3 +87,37 @@ def test_debiased_wrapper_keeps_structure_and_monotonicity():
     np.testing.assert_allclose(model.predict_proba(test.X, test.dP), 1 / (1 + np.exp(-(alpha + beta * test.dP))))
     curves = np.column_stack([model.predict_proba(test.X, np.full(len(test), g)) for g in GRID])
     assert (np.diff(curves, axis=1) >= 0).all()
+
+
+class _TrueModel:
+    """'Fits' by returning the true alpha/beta of the given portfolio (rows matched by index)."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def fit(self, X, dP, y):
+        return self
+
+    def predict_alpha_beta(self, X):
+        i = X.index.to_numpy()
+        return self.data.alpha[i], self.data.beta[i]
+
+
+def test_ab_calibration_corrects_a_wrong_scale():
+    from churn.models.ab_calibrated import ABCalibrated
+
+    d = simulate("randomized", n=40_000, seed=3, test_share=0.5)
+
+    class Doubled(_TrueModel):  # right pattern, beta twice too large
+        def predict_alpha_beta(self, X):
+            a, b = super().predict_alpha_beta(X)
+            return a, 2 * b
+
+    m = ABCalibrated(lambda: Doubled(d)).fit(d.X, d.dP, d.y, test_offset=d.test_offset, in_test=d.in_test)
+    assert 0.35 < m.c_ < 0.7  # roughly halves beta
+    assert m.c_se_ < 0.2
+    _, beta = m.predict_alpha_beta(d.X)
+    assert np.corrcoef(beta, d.beta)[0, 1] > 0.999  # pattern unchanged
+    shrunk = ABCalibrated(lambda: Doubled(d), prior_sd=0.3).fit(d.X, d.dP, d.y, test_offset=d.test_offset,
+                                                               in_test=d.in_test)
+    assert m.c_ < shrunk.c_ < 1.0  # shrinkage pulls toward no correction
