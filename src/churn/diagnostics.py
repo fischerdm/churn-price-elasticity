@@ -15,6 +15,13 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import KFold
 
 
+def dP_model(seed: int = 0) -> HistGradientBoostingRegressor:
+    """The default learner for E[dP | X] (see ``crossfit_dP``)."""
+    return HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
+                                         categorical_features="from_dtype", early_stopping=False,
+                                         random_state=seed)
+
+
 def crossfit_dP(X, dP, n_splits: int = 5, seed: int = 0, model_factory=None) -> np.ndarray:
     """Out-of-fold predictions of E[dP | X] (each policy predicted by a model
     that did not see it). Also the first step of double-ML style debiasing.
@@ -27,9 +34,7 @@ def crossfit_dP(X, dP, n_splits: int = 5, seed: int = 0, model_factory=None) -> 
     dP = np.asarray(dP, dtype=np.float64)
     if model_factory is None:
         def model_factory():
-            return HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=31,
-                                                 categorical_features="from_dtype", early_stopping=False,
-                                                 random_state=seed)
+            return dP_model(seed)
     pred = np.empty_like(dP)
     for tr, te in KFold(n_splits, shuffle=True, random_state=seed).split(X):
         pred[te] = model_factory().fit(X.iloc[tr], dP[tr]).predict(X.iloc[te])

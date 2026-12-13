@@ -33,6 +33,11 @@ MODELS = {
     "glm": LazyFactory("churn.models.glm:ChurnGLM"),
     "gbm_monotone": LazyFactory("churn.models.gbm_monotone:MonotoneGBM"),
 }
+# Debiased variants of the softplus learners (residualized dP, see churn.models.debiased).
+for _name in ["alpha_beta_net", "glm_softplus", "gbm_softplus"]:
+    MODELS[f"{_name}_debiased"] = LazyFactory("churn.models.debiased:Debiased", {"base": MODELS[_name]})
+# Not run by default: residualizing dP did not help (results/debiasing/README.md).
+DEFAULT_MODELS = ["alpha_beta_net", "glm_softplus", "gbm_softplus", "glm", "gbm_monotone"]
 
 
 def to_markdown(df: pd.DataFrame) -> str:
@@ -46,7 +51,7 @@ def to_markdown(df: pd.DataFrame) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenarios", nargs="*", default=list(SCENARIOS), choices=list(SCENARIOS))
-    ap.add_argument("--models", nargs="*", default=list(MODELS), choices=list(MODELS))
+    ap.add_argument("--models", nargs="*", default=DEFAULT_MODELS, choices=list(MODELS))
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--no-dml", dest="dml", action="store_false", help="skip the DML plausibility check")
     ap.add_argument("--out", type=Path, default=ROOT / "results")

@@ -72,3 +72,18 @@ def test_gbm_gradients_match_finite_differences():
         E[:, j] = eps
         np.testing.assert_allclose(g[:, j], (loss(F + E) - loss(F - E)) / (2 * eps), rtol=1e-4, atol=1e-7)
     assert (h > 0).all()
+
+
+def test_debiased_wrapper_keeps_structure_and_monotonicity():
+    from churn.models.debiased import Debiased
+
+    train, test = simulate("strong_confounding", n=8_000, seed=1), simulate("strong_confounding", n=2_000, seed=2)
+    model = Debiased(SoftplusGLM).fit(train.X, train.dP, train.y)
+    alpha, beta = model.predict_alpha_beta(test.X)
+    assert (beta > 0).all()
+    # alpha is the level at dP = 0: the base learner's level minus beta * E[dP | X]
+    a, b = model.base_.predict_alpha_beta(test.X)
+    np.testing.assert_allclose(alpha, a - b * model.predict_m(test.X))
+    np.testing.assert_allclose(model.predict_proba(test.X, test.dP), 1 / (1 + np.exp(-(alpha + beta * test.dP))))
+    curves = np.column_stack([model.predict_proba(test.X, np.full(len(test), g)) for g in GRID])
+    assert (np.diff(curves, axis=1) >= 0).all()
