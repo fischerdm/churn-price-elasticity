@@ -39,10 +39,14 @@ data = simulate("tariff_steps", n=10_000, unobserved=0.5)
 | Model | Monotone in ΔP | Per-policy β |
 |---|---|---|
 | `AlphaBetaModel`: the α/β network (the method) | by construction | yes, always > 0 |
+| `SoftplusGLM`: same α/β structure, α and β linear in X | by construction | yes, always > 0 |
+| `SoftplusGBM`: same α/β structure, α and β from LightGBM | by construction | yes, always > 0 |
 | `ChurnGLM`: logistic GLM with ΔP × feature interactions | no | yes, can be < 0 |
-| `MonotoneGBM`: gradient boosting with a monotone constraint on ΔP | by constraint | no |
+| `MonotoneGBM`: LightGBM with a monotone constraint on ΔP | by constraint | no |
 
-All share `fit(X, dP, y)` and `predict_proba(X, dP)`.
+The first three share one structure, logit p = α(X) + softplus(f(X))·ΔP; only the learner
+for α and β differs. All models share `fit(X, dP, y)` and `predict_proba(X, dP)`; those
+with a per-policy β also have `predict_alpha_beta(X)`.
 
 Run all models across all scenarios (results go to `results/`):
 
@@ -75,5 +79,10 @@ print(identification_check(X, dP))
 
 On Intel Macs, PyTorch is pinned to 2.2.2 (its last macOS x86_64 release), which
 requires `numpy<2`. Other platforms get current versions. That PyTorch build ships
-Intel's OpenMP runtime, which clashes with LightGBM's: do not load LightGBM in a
-process that uses PyTorch there (it hangs or segfaults).
+Intel's OpenMP runtime, which clashes with LightGBM's (and XGBoost's): do not load
+LightGBM in a process that uses PyTorch there (it hangs or segfaults). The code handles
+this on every platform: LightGBM models import lightgbm only inside `fit`/`predict`, the
+sweep fits each model in its own worker process (scripts name models with
+`churn.isolation.LazyFactory`, because workers re-import the main script), and tests that fit a LightGBM model run
+it through `churn.isolation.run_isolated`. Test modules that use `run_isolated` must not
+import PyTorch at module level.

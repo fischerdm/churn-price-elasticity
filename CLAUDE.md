@@ -36,10 +36,16 @@ uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --model
 ```
 
 Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.
+PyTorch and LightGBM must never load in the same process (OpenMP clash): import lightgbm
+only inside `fit`/`predict`, fit LightGBM models in tests via `churn.isolation.run_isolated`,
+and keep such test modules and scripts free of module-level torch imports (scripts use
+`LazyFactory` for models).
 
 ## Layout
 
-- `src/churn/models/`: `alpha_beta_net.py` (main model), `glm.py`, `gbm_monotone.py` (baselines)
+- `src/churn/models/`: the α/β structure with three learners, `alpha_beta_net.py` (network),
+  `glm_softplus.py`, `gbm_softplus.py` (LightGBM); baselines `glm.py`, `gbm_monotone.py`
+- `src/churn/isolation.py`: run work in a fresh process (PyTorch/LightGBM separation)
 - `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β
 - `src/churn/evaluate.py`: multi-model sweep and summaries
 - `src/churn/dml_check.py`: DML plausibility check

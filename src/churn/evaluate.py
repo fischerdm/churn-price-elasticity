@@ -1,8 +1,8 @@
 """Evaluating churn models against the known truth of simulated portfolios.
 
 A model needs ``fit(X, dP, y)`` and ``predict_proba(X, dP)``. If it also has
-``predict_alpha_beta(X)`` (the alpha/beta network), parameter recovery is
-reported too.
+``predict_alpha_beta(X)`` (the alpha/beta models and the GLMs), parameter
+recovery is reported too.
 
 Metrics that do not assume the model's functional form is right:
   - curve_mae:  mean |p_hat - p_true| over each policy's whole churn curve,
@@ -24,6 +24,7 @@ import pandas as pd
 from sklearn.metrics import log_loss, roc_auc_score
 
 from .diagnostics import identification_check
+from .isolation import new_worker
 from .dml_check import dml_check, model_average_slope
 from .simulate import SCENARIOS, ScenarioConfig, SimulatedData, simulate
 
@@ -75,10 +76,20 @@ def true_average_slope(data: SimulatedData, delta: float = 0.01) -> float:
     return float(np.mean(data.true_proba(data.dP + delta) - data.true_proba(data.dP)) / delta)
 
 
+def fit_and_score(factory: Callable[[], object], train: SimulatedData, test: SimulatedData) -> dict:
+    """Fit one model and score it; also returns its average slope on the training data."""
+    t0 = time.time()
+    model = factory().fit(train.X, train.dP, train.y)
+    out = {"fit_seconds": time.time() - t0, **evaluate_on_truth(model, test)}
+    out["model_slope"] = model_average_slope(model, train.X, train.dP)
+    return out
+
+
 def run_sweep(models: Callable[[], object] | Mapping[str, Callable[[], object]],
               scenarios: Iterable[str | ScenarioConfig] | None = None, *,
               n_reps: int = 2, n_test: int = 10_000, seed: int = 0, model_name: str = "model",
-              identification: bool = True, dml: bool = False, verbose: bool = True) -> pd.DataFrame:
+              identification: bool = True, dml: bool = False, isolate: bool = True,
+              verbose: bool = True) -> pd.DataFrame:
     """Fit fresh models per scenario and repetition; return one row per (run, model).
 
     models: a factory, or a dict {name: factory} to compare several models on
@@ -87,37 +98,49 @@ def run_sweep(models: Callable[[], object] | Mapping[str, Callable[[], object]],
 
     dml: also run the DML plausibility check once per training portfolio and
     record whether each model's average slope falls inside its 95% interval.
+
+    isolate: fit each model in its own worker process (one per model name), so
+    PyTorch and LightGBM never share a process (see ``churn.isolation``).
+    Factories must then be picklable: classes or functools.partial, not lambdas.
     """
     factories = dict(models) if isinstance(models, Mapping) else {model_name: models}
     scenarios = list(SCENARIOS) if scenarios is None else list(scenarios)
+    workers = {name: new_worker() for name in factories} if isolate else {}
     rows = []
-    for sc in scenarios:
-        cfg = SCENARIOS[sc] if isinstance(sc, str) else sc
-        test = simulate(cfg, n=n_test, seed=10_000 + seed)
-        for rep in range(n_reps):
-            train = simulate(cfg, seed=seed + rep)
-            shared = {"scenario": cfg.name, "rep": rep, "n_train": len(train), "churn_rate": float(train.y.mean())}
-            if identification:
-                ident = identification_check(train.X, train.dP)
-                shared.update(ident_r2=ident.r2, ident_resid_sd=ident.residual_sd, ident_verdict=ident.verdict)
-            if dml:
-                check = dml_check(train.X, train.dP, train.y)
-                slope_true_train = true_average_slope(train)
-                shared.update(dml_slope=check.slope, dml_se=check.se,
-                              dml_rel_err=(check.slope - slope_true_train) / slope_true_train)
-            for name, factory in factories.items():
-                t0 = time.time()
-                model = factory().fit(train.X, train.dP, train.y)
-                row = {**shared, "model": name, "fit_seconds": time.time() - t0}
-                row.update(evaluate_on_truth(model, test))
+    try:
+        for sc in scenarios:
+            cfg = SCENARIOS[sc] if isinstance(sc, str) else sc
+            test = simulate(cfg, n=n_test, seed=10_000 + seed)
+            for rep in range(n_reps):
+                train = simulate(cfg, seed=seed + rep)
+                shared = {"scenario": cfg.name, "rep": rep, "n_train": len(train),
+                          "churn_rate": float(train.y.mean())}
+                if identification:
+                    ident = identification_check(train.X, train.dP)
+                    shared.update(ident_r2=ident.r2, ident_resid_sd=ident.residual_sd, ident_verdict=ident.verdict)
                 if dml:
-                    lo, hi = check.ci95
-                    row["dml_agrees"] = float(lo <= model_average_slope(model, train.X, train.dP) <= hi)
-                rows.append(row)
-                if verbose:
-                    print(f"{cfg.name:24s} rep {rep} {name:16s} curve_mae {row['curve_mae']:.4f}  "
-                          f"ame_rel_err {row['ame_rel_err']:+.2f}  nonmono {row['nonmonotone_share']:.2f}  "
-                          f"({row['fit_seconds']:.0f}s)", flush=True)
+                    check = dml_check(train.X, train.dP, train.y)
+                    slope_true_train = true_average_slope(train)
+                    shared.update(dml_slope=check.slope, dml_se=check.se,
+                                  dml_rel_err=(check.slope - slope_true_train) / slope_true_train)
+                for name, factory in factories.items():
+                    if isolate:
+                        res = workers[name].submit(fit_and_score, factory, train, test).result()
+                    else:
+                        res = fit_and_score(factory, train, test)
+                    model_slope = res.pop("model_slope")
+                    row = {**shared, "model": name, **res}
+                    if dml:
+                        lo, hi = check.ci95
+                        row["dml_agrees"] = float(lo <= model_slope <= hi)
+                    rows.append(row)
+                    if verbose:
+                        print(f"{cfg.name:24s} rep {rep} {name:16s} curve_mae {row['curve_mae']:.4f}  "
+                              f"ame_rel_err {row['ame_rel_err']:+.2f}  nonmono {row['nonmonotone_share']:.2f}  "
+                              f"({row['fit_seconds']:.0f}s)", flush=True)
+    finally:
+        for w in workers.values():
+            w.shutdown()
     return pd.DataFrame(rows)
 
 

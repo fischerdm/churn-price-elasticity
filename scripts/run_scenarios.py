@@ -4,6 +4,9 @@
     uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --reps 3
     uv run python scripts/run_scenarios.py --models alpha_beta_net --no-dml
 
+Each model is fitted in its own worker process (PyTorch and LightGBM must not
+share a process, see churn.isolation).
+
 Writes results/scenario_sweep.csv (one row per run) and
 results/scenario_sweep.md (means per scenario).
 """
@@ -17,17 +20,18 @@ import numpy as np
 import pandas as pd
 
 from churn.evaluate import run_sweep, summarize_sweep
-from churn.models.alpha_beta_net import AlphaBetaModel
-from churn.models.gbm_monotone import MonotoneGBM
-from churn.models.glm import ChurnGLM
+from churn.isolation import LazyFactory
 from churn.simulate import SCENARIOS
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Lazy: workers re-import this script, so it must not import PyTorch or LightGBM itself.
 MODELS = {
-    "alpha_beta_net": AlphaBetaModel,
-    "glm": ChurnGLM,
-    "gbm_monotone": MonotoneGBM,
+    "alpha_beta_net": LazyFactory("churn.models.alpha_beta_net:AlphaBetaModel"),
+    "glm_softplus": LazyFactory("churn.models.glm_softplus:SoftplusGLM"),
+    "gbm_softplus": LazyFactory("churn.models.gbm_softplus:SoftplusGBM"),
+    "glm": LazyFactory("churn.models.glm:ChurnGLM"),
+    "gbm_monotone": LazyFactory("churn.models.gbm_monotone:MonotoneGBM"),
 }
 
 

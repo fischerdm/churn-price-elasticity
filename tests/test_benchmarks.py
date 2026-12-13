@@ -1,11 +1,17 @@
+from functools import partial
+
 import numpy as np
 import pytest
 
 from churn.dml_check import dml_check
 from churn.evaluate import evaluate_on_truth, run_sweep, summarize_sweep, true_average_slope
+from churn.isolation import LazyFactory, run_isolated
 from churn.models.gbm_monotone import MonotoneGBM
 from churn.models.glm import ChurnGLM
 from churn.simulate import simulate
+
+# Keep this module free of PyTorch imports: run_isolated workers import it to
+# find the helper functions, and they also load LightGBM.
 
 
 @pytest.fixture(scope="module")
@@ -24,13 +30,17 @@ def test_glm_structure_and_recovery(randomized):
     assert np.ptp(b0) < 1e-9
 
 
-@pytest.mark.parametrize("scenario", ["baseline", "tariff_steps"])
-def test_gbm_curves_never_decrease(scenario):
+def _gbm_min_curve_step(scenario):  # runs in a fresh process: LightGBM must not share one with PyTorch
     d = simulate(scenario, n=6_000, seed=0)
     gbm = MonotoneGBM(max_iter=200).fit(d.X, d.dP, d.y)
     grid = np.linspace(-0.3, 1.0, 60)
     curves = np.column_stack([gbm.predict_proba(d.X, np.full(len(d), g)) for g in grid])
-    assert (np.diff(curves, axis=1) >= -1e-12).all()
+    return float(np.diff(curves, axis=1).min())
+
+
+@pytest.mark.parametrize("scenario", ["baseline", "tariff_steps"])
+def test_gbm_curves_never_decrease(scenario):
+    assert run_isolated(_gbm_min_curve_step, scenario) >= -1e-12
 
 
 class _Truth:
@@ -65,9 +75,11 @@ def test_dml_check_finds_true_slope_under_randomization(randomized):
 
 
 def test_sweep_compares_models_on_same_data():
-    res = run_sweep({"glm": ChurnGLM, "gbm": lambda: MonotoneGBM(max_iter=50)}, ["small_n"],
-                    n_reps=1, n_test=1_000, dml=True, verbose=False)
-    assert list(res["model"]) == ["glm", "gbm"]
+    # PyTorch and LightGBM models in one sweep: each runs in its own worker process.
+    models = {"glm": ChurnGLM, "gbm": partial(MonotoneGBM, max_iter=50),
+              "net": LazyFactory("churn.models.alpha_beta_net:AlphaBetaModel", {"max_epochs": 3})}
+    res = run_sweep(models, ["small_n"], n_reps=1, n_test=1_000, dml=True, verbose=False)
+    assert list(res["model"]) == ["glm", "gbm", "net"]
     assert res["dml_slope"].nunique() == 1  # one DML check per training portfolio
     summary = summarize_sweep(res)
     assert {"nonmonotone_share", "dml_agrees", "ame_rel_err"} <= set(summary.columns)
