@@ -1,0 +1,74 @@
+"""Softplus GLM and softplus GBM: same alpha/beta structure as the network, other learners."""
+
+import numpy as np
+import pytest
+
+from churn.isolation import run_isolated
+from churn.models.gbm_softplus import SoftplusGBM, softplus_grad_hess
+from churn.models.glm_softplus import SoftplusGLM
+from churn.simulate import simulate
+
+GRID = np.linspace(-0.5, 1.0, 50)
+
+
+def _recovery(model, train, test) -> dict:
+    model.fit(train.X, train.dP, train.y)
+    alpha, beta = model.predict_alpha_beta(test.X)
+    curves = np.column_stack([model.predict_proba(test.X, np.full(len(test), g)) for g in GRID])
+    return {
+        "corr_alpha": float(np.corrcoef(alpha, test.alpha)[0, 1]),
+        "corr_beta": float(np.corrcoef(beta, test.beta)[0, 1]),
+        "beta_mean_ratio": float(beta.mean() / test.beta.mean()),
+        "beta_min": float(beta.min()),
+        "min_curve_step": float(np.diff(curves, axis=1).min()),
+        "structure_err": float(np.max(np.abs(model.predict_proba(test.X, test.dP)
+                                             - 1 / (1 + np.exp(-(alpha + beta * test.dP)))))),
+    }
+
+
+def _gbm_recovery(scenario: str) -> dict:  # runs in a fresh process: LightGBM must not share one with PyTorch
+    return _recovery(SoftplusGBM(), simulate(scenario, n=25_000, seed=1), simulate(scenario, n=5_000, seed=2))
+
+
+@pytest.fixture(scope="module")
+def glm_result():
+    return _recovery(SoftplusGLM(), simulate(n=25_000, seed=1), simulate(n=5_000, seed=2))
+
+
+@pytest.fixture(scope="module")
+def gbm_result():
+    return run_isolated(_gbm_recovery, "baseline")
+
+
+@pytest.mark.parametrize("which", ["glm_result", "gbm_result"])
+def test_structure_and_monotone(which, request):
+    r = request.getfixturevalue(which)
+    assert r["structure_err"] < 1e-9  # predict_proba is exactly sigmoid(alpha + beta * dP)
+    assert r["beta_min"] > 0
+    assert r["min_curve_step"] >= 0  # every curve non-decreasing in dP
+
+
+@pytest.mark.parametrize("which, min_corr_beta", [("glm_result", 0.8), ("gbm_result", 0.6)])
+def test_parameter_recovery(which, min_corr_beta, request):
+    r = request.getfixturevalue(which)
+    assert r["corr_alpha"] > 0.85
+    assert r["corr_beta"] > min_corr_beta
+    assert 0.8 < r["beta_mean_ratio"] < 1.2
+
+
+def test_gbm_gradients_match_finite_differences():
+    rng = np.random.default_rng(0)
+    n = 200
+    F, y, d = rng.normal(size=(n, 2)), rng.binomial(1, 0.3, n).astype(float), rng.normal(size=n)
+
+    def loss(F):  # per-policy log loss
+        eta = F[:, 0] + np.logaddexp(0, F[:, 1]) * d
+        return np.logaddexp(0, eta) - y * eta
+
+    g, h = softplus_grad_hess(F, y, d)
+    eps = 1e-6
+    for j in range(2):
+        E = np.zeros_like(F)
+        E[:, j] = eps
+        np.testing.assert_allclose(g[:, j], (loss(F + E) - loss(F - E)) / (2 * eps), rtol=1e-4, atol=1e-7)
+    assert (h > 0).all()
