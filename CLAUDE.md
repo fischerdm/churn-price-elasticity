@@ -18,8 +18,19 @@ the target.
   leakage: at most one premium level in X (see APPROACH.md, 'Critical rule').
 - **Causal ML (DML etc.) is a check, not the core.** Use it to sanity-check the α/β
   results (e.g. average effects), and explain it plainly.
-- **Flag large β biases.** β feeds price optimization, so report bias per scenario
-  rather than only aggregate fit.
+- **Flag large β biases.** β feeds tariff optimization, so report bias per scenario
+  rather than only aggregate fit, and judge models by `regret` (the profit lost when
+  prices are optimized with the model), not only by fit.
+
+## What we have learned (don't redo)
+
+- No learner wins everywhere: the softplus GLM is best when β is close to linear in X,
+  the softplus GBM when β is non-linear (see `results/scenario_sweep.md`).
+- Residualizing ΔP (`models/debiased.py`) does not fix β's bias: it flattens β across
+  policies. Documented negative result in `results/debiasing/`.
+- Confounders missing from X cannot be fixed with observational data, DML included.
+  A/B price-test data can: `ABCalibrated` corrects β's scale from the randomized arms.
+  It only helps when the test has enough policies; check `c_se_` (`results/ab_test/`).
 
 ## Terminology
 
@@ -33,6 +44,7 @@ uv sync                                            # install (Python 3.11, see .
 uv run pytest                                      # all tests
 uv run python scripts/run_scenarios.py --reps 2    # scenario sweep → results/scenario_sweep.{csv,md}
 uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --models alpha_beta_net --no-dml
+uv run python scripts/run_scenarios.py --test-share 0.075 --models glm_softplus glm_softplus_ab   # with an A/B test
 ```
 
 Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.
@@ -44,13 +56,17 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 ## Layout
 
 - `src/churn/models/`: the α/β structure with three learners, `alpha_beta_net.py` (network),
-  `glm_softplus.py`, `gbm_softplus.py` (LightGBM); baselines `glm.py`, `gbm_monotone.py`
+  `glm_softplus.py`, `gbm_softplus.py` (LightGBM); baselines `glm.py`, `gbm_monotone.py`;
+  wrappers for any learner, `ab_calibrated.py` (A/B test calibration) and `debiased.py`
+  (negative result)
 - `src/churn/isolation.py`: run work in a fresh process (PyTorch/LightGBM separation)
-- `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β
-- `src/churn/evaluate.py`: multi-model sweep and summaries
+- `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β; optional
+  A/B test arms (`test_share`)
+- `src/churn/evaluate.py`: multi-model sweep, metrics including `regret`
 - `src/churn/dml_check.py`: DML plausibility check
 - `src/churn/diagnostics.py`, `src/churn/data.py`: identification checks, data loading
-- `results/`: committed sweep outputs; regenerate them when model behaviour changes
+- `results/`: committed sweep outputs, one subfolder with a README per study; regenerate
+  them when model behaviour changes
 
 ## Workflow
 
