@@ -55,3 +55,16 @@ def pooled_start(d: np.ndarray, j: np.ndarray, y: np.ndarray, X=None) -> tuple[f
     bounds = [(None, None)] * (k + 1) + [(Z_MIN, Z_MAX)] * 2
     res = minimize(loss_grad, w0, jac=True, method="L-BFGS-B", bounds=bounds)
     return float(res.x[0]), float(res.x[k + 1]), float(res.x[k + 2])
+
+
+def calibrated_level(d: np.ndarray, j: np.ndarray, y: np.ndarray, zg: float, zb: float) -> float:
+    """The one alpha, for all policies, at which the start reproduces the
+    observed churn rate. A learner that starts every policy at the same alpha
+    (boosting) needs this: alpha at the average policy, as returned by
+    ``pooled_start``, lies below the logit of the average churn rate, and with
+    early stopping the gap would be pushed into gamma."""
+    from scipy.optimize import brentq
+
+    shift = np.logaddexp(0.0, zg) * np.asarray(j, np.float64) + np.logaddexp(0.0, zb) * np.asarray(d, np.float64)
+    target = float(np.mean(y))
+    return float(brentq(lambda a: expit(a + shift).mean() - target, -20.0, 20.0))

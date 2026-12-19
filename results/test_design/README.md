@@ -128,16 +128,32 @@ Company data cannot be used. Two sources:
    \text{gain} = (1 - p_{\text{inc}})\,I - (p_{\text{inc}} - p_0)\,L
    $$
 
-   - **Ranking:** within bins, rank policies by predicted gain for a given amount.
-     Report the gain lost against ranking by the truth, relative to a random ranking,
-     at several quotas.
-   - **Calibration:** predicted against true churn increase p_inc − p₀, by segment.
-3. **Cost of the design:** the true expected gain at t = 0 of the randomized design
-   against R0, with the same coverage and targets.
-4. **% or CHF:** whether the fitted models can tell which variant of the truth holds.
-5. **Design-based check**, usable on real data: per bin, the model's predicted churn
-   increase against the difference actually observed between selected and non-selected
-   policies, and between amount levels.
+   - **Ranking:** within bins, select 25%, 50% or 75% of the policies by predicted gain
+     at the bin's target amount.
+     - **Regret** = gain lost against selecting by the true gain, divided by the gain
+       lost by the same model with its own α but γ and β replaced by their averages.
+       0 is perfect; 1 means the individual elasticities add nothing.
+     - The benchmark deliberately keeps individual base churn. A random selection, or
+       one without base churn, would be too easy: the gain depends mostly on the known
+       amount and leakage, and base churn is learned from the policies without a letter
+       under any design.
+     - **Elasticity value:** the gain (CHF per policy) lost by the truth itself with
+       averaged γ and β, so what individual elasticities are worth at most.
+     - **Precision:** the share of correctly selected policies when selecting the
+       lowest predicted churn increase ('the most inelastic', as the production
+       optimizer does).
+   - **Calibration:** predicted against true churn increase p_inc − p₀ at the target
+     amount, by segment. Errors in the split between γ and β largely cancel here.
+3. **Cost of the design:** the true expected gain at t = 0 (CHF per policy) against
+   today's deterministic rule with the default curves, on the same policies.
+4. **% or CHF:** whether the model fitted on the right variant has the lower log loss on
+   the test portfolio.
+5. **Design-based check**, usable on real data. Per bin with random selection, compare
+   the model's predicted churn increase for the selected policies with the observed
+   difference between selected and non-selected policies, also pooled over bins with its
+   standard error. It is undefined for a deterministic rule.
+
+Implemented in `churn.evaluate_design`; run with `scripts/run_design_study.py`.
 
 ## Expectations to test
 
@@ -199,8 +215,19 @@ Mean of the fitted γ and β relative to the truth, smooth truth, reaction to %,
 
 - **Splitting the jump from a small slope needs large portfolios**, even with clean
   randomization.
-- **The GBM's upward bias** fits the idea that α absorbs too little: loss-making
-  policies churn more and get letters more often. This is to be examined in the study.
+- **The GBM overestimates the total churn effect by about 20–25%**, even without any
+  confounding (R∞). Findings so far:
+  - Part of it came from its start: α at the average policy lies below the logit of the
+    average churn rate. The start's level is now calibrated to the observed rate.
+  - The rest comes from early stopping. α overfits after 30–60 rounds, before γ has
+    converged; more patience or more regularization does not change this.
+  - The design check flags it on the training data alone (pooled ratio 1.2–1.4 against
+    about 1.0 for the GLM).
+  - Still open.
+- **Under the assumed truth, individual elasticities are worth little for choosing who
+  gets a letter**: at most about CHF 0.06 per policy at fixed amounts, because base churn
+  dominates the churn increase. This follows from the assumed levels, so it is not yet a
+  result.
 
 ## Open points
 

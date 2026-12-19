@@ -56,6 +56,7 @@ uv run pytest                                      # all tests
 uv run python scripts/run_scenarios.py --reps 2    # scenario sweep → results/scenario_sweep.{csv,md}
 uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --models alpha_beta_net --no-dml
 uv run python scripts/run_scenarios.py --test-share 0.075 --models glm_softplus glm_softplus_ab   # with an A/B test
+uv run python scripts/run_design_study.py --designs randomized deterministic r_inf --reps 2   # test-design study
 ```
 
 Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.
@@ -77,6 +78,9 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 - `src/churn/simulate_design.py`: one renewal under a leakage-driven, randomized
   increase design (CHF rules, true α/γ/β with a letter jump, % or CHF response);
   synthetic or `eudirectlapse`-based portfolios (`results/test_design/`)
+- `src/churn/evaluate_design.py`: metrics for the test-design study (recovery per
+  segment, effect calibration, ranking regret within leakage bins, design cost, a
+  design-based check that also works on real data); `scripts/run_design_study.py`
 - `src/churn/evaluate.py`: multi-model sweep, metrics including `regret`
 - `src/churn/dml_check.py`: DML plausibility check
 - `src/churn/diagnostics.py`, `src/churn/data.py`: identification checks, data loading

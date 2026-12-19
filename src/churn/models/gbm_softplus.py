@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.special import expit
 
-from ._start import pooled_start
+from ._start import calibrated_level, pooled_start
 
 
 def _softplus(z):
@@ -101,7 +101,8 @@ class SoftplusGBM:
 
         rate = y[tr].mean()
         if self.jump:  # start from the best constant model: early stopping keeps the trees near the start
-            a, zg, zb = pooled_start(d[tr], j[tr], y[tr], X[tr])
+            _, zg, zb = pooled_start(d[tr], j[tr], y[tr], X[tr])
+            a = calibrated_level(d[tr], j[tr], y[tr], zg, zb)  # every policy starts at the same alpha
             self.init_ = np.array([a, zb, zg])
         else:
             self.init_ = np.array([np.log(rate / (1 - rate)), np.log(np.expm1(self.beta_init))])
