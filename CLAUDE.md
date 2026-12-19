@@ -66,6 +66,9 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 - `src/churn/isolation.py`: run work in a fresh process (PyTorch/LightGBM separation)
 - `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β; optional
   A/B test arms (`test_share`)
+- `src/churn/simulate_design.py`: one renewal under a leakage-driven, randomized
+  increase design (CHF rules, true α/γ/β with a letter jump, % or CHF response);
+  synthetic or `eudirectlapse`-based portfolios (`results/test_design/`)
 - `src/churn/evaluate.py`: multi-model sweep, metrics including `regret`
 - `src/churn/dml_check.py`: DML plausibility check
 - `src/churn/diagnostics.py`, `src/churn/data.py`: identification checks, data loading

@@ -164,10 +164,29 @@ Company data cannot be used. Two sources:
    cost, the design-based check.
 4. **Sweep script**, with results in this folder.
 
+## Decisions so far
+
+- **Bins on relative leakage** l = (AP − TP) / AP: quantile bins among the policies
+  that can be increased. Policies with identical leakage stay in one bin, so
+  `eudirectlapse` (22% at exactly zero leakage) gets fewer than 20 bins.
+- **Coverage and target amount** per bin follow a decreasing logistic curve in l,
+  evaluated at the bin's median:
+
+  $$
+  f(l) = \text{lo} + (\text{hi} - \text{lo})\cdot\sigma\big(-k\,(l - l_0)\big)
+  $$
+
+  - Defaults *(assumed)*: coverage from 85% down to 20%, target from CHF 180 down to
+    60, midpoint l₀ = 0, steepness k = 30.
+  - Selected amounts are drawn uniformly within ± CHF 40 of the target, kept within
+    the rules and rounded to whole CHF.
+  - The production curve may differ; to be matched.
+
+Implemented in `churn.simulate_design` (step 1).
+
 ## Open points
 
-- The step functions π_b and μ_b, and whether bins are on absolute leakage or leakage
-  relative to the premium. Assumed until real figures are given.
+- The exact production curves for coverage and amount.
 - Unit of randomization: customer or policy, if customers hold several policies.
 - Churn definition: no renewal at the due date, or a cancellation within a window after
   the letter.
