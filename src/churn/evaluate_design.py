@@ -16,6 +16,8 @@ needs from it:
   lost against selecting by the true gain, relative to the same model with
   its own alpha but gamma and beta replaced by their averages (0 = perfect,
   1 = the model's individual elasticities add nothing, > 1 = they hurt).
+  The benchmark differs per model, so regret cannot rank models against each
+  other: compare models with ``gain_lost`` (CHF per eligible policy).
   Random selection would be too easy a benchmark (the gain depends mostly on
   the known amount and leakage), and so would a model without individual base
   churn (base churn is learned from the policies without a letter under any

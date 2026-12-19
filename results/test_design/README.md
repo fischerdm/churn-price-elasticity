@@ -1,7 +1,8 @@
 # Study: a randomized increase design for learning the churn response
 
-**Status: plan.** Nothing here is implemented yet. Values marked *(assumed)* are
-placeholders until real portfolio figures are available.
+**Status: core sweep done (step 4 in part).** See 'Results of the core sweep' below. The
+follow-up sweeps on portfolio size and on the assumed levels are still to come. Values
+marked *(assumed)* are placeholders until real portfolio figures are available.
 
 ## Question
 
@@ -238,6 +239,128 @@ Mean of the fitted γ and β relative to the truth, smooth truth, reaction to %,
   gets a letter**: at most about CHF 0.06 per policy at fixed amounts, because base churn
   dominates the churn increase. This follows from the assumed levels, so it is not yet a
   result.
+
+## Results of the core sweep
+
+**Setup.** 100,000 policies per training portfolio, 3 seeds, scored on an independent
+portfolio of 20,000.
+
+| Run | Portfolio | Designs | Truth | Models |
+|---|---|---|---|---|
+| A | synthetic | all 7 | 3 shapes × reaction to % or CHF | glm, glm_cal, gbm, gbm_cal, net |
+| B | `eudirectlapse` (resampled) | randomized, low_coverage, deterministic, r_inf | 3 shapes, % | same |
+| C | synthetic | randomized, no_spread, full_spread | smooth, % or CHF | glm, gbm, each fitted on % and on CHF |
+
+Files: `synthetic/`, `eudirectlapse/` and `response/`, each with `design_sweep.csv` (one
+row per run) and `design_sweep.md` (means). To reproduce:
+
+```bash
+uv run python scripts/run_design_study.py --portfolio synthetic --n 100000 --shapes smooth interacting u_shaped \
+    --responses pct chf --models glm glm_cal gbm gbm_cal net --reps 3 --out results/test_design/synthetic
+uv run python scripts/run_design_study.py --portfolio eudirectlapse --n 100000 \
+    --designs randomized low_coverage deterministic r_inf --shapes smooth interacting u_shaped \
+    --models glm glm_cal gbm gbm_cal net --reps 3 --out results/test_design/eudirectlapse
+uv run python scripts/run_design_study.py --designs randomized no_spread full_spread --models glm gbm \
+    --responses pct chf --compare-response --reps 3 --out results/test_design/response
+```
+
+**How to read the ranking metrics.** `regret` divides by each model's *own* version with
+averaged elasticities. It says what the individual elasticities add to that model, but
+it cannot rank models against each other. To compare models, use `gain_lost`: the true
+gain lost against selecting by the truth, in CHF per policy, at a 50% quota within bins.
+
+### 1. Which learner
+
+Gain lost (CHF per policy, lower is better), randomized design, reaction to %, mean of 3
+seeds. The noise between seeds is 0.01–0.03, and up to 0.10 for the GLM on
+`eudirectlapse` smooth.
+
+| Truth | GLM | GBM | GBM calibrated | Network | Perfect α with averaged elasticities |
+|---|---|---|---|---|---|
+| synthetic, smooth | 0.10 | 0.09 | 0.09 | 0.11 | 0.06 |
+| synthetic, interacting | 0.09 | 0.12 | 0.12 | 0.19 | 0.16 |
+| synthetic, u-shaped | 0.19 | 0.19 | 0.19 | 0.32 | 0.43 |
+| `eudirectlapse`, smooth | 0.23 | 0.12 | 0.12 | 0.24 | 0.07 |
+| `eudirectlapse`, interacting | 0.34 | 0.19 | 0.18 | 0.38 | 0.31 |
+| `eudirectlapse`, u-shaped | 0.19 | 0.18 | 0.18 | 0.41 | 0.34 |
+
+- **On synthetic data, GLM and GBM are close.** On real `eudirectlapse` features (many
+  one-hot columns, no hand-made shapes), the GBM loses about half as much as the GLM.
+  For a pricing team with real data, the GBM is the better default.
+- **The network learns almost no individual elasticity:** its regret is 0.9–1.0
+  everywhere. Its level is right (effect ratio 0.96–1.07), so the γ and β heads are
+  over-shrunk by the weight decay. It needs tuning before it can be judged.
+- **Where 'perfect α with averaged elasticities' loses less than a model (smooth
+  truth), base-churn errors weigh more than elasticity errors.** In that case even
+  perfect individual elasticities would add little.
+
+### 2. The level of the effect, and what randomization buys
+
+Predicted / true average churn increase at the bins' target amounts (synthetic, %,
+mean over shapes):
+
+| | randomized | no_spread | full_spread | low_coverage | high_coverage | deterministic | r_inf |
+|---|---|---|---|---|---|---|---|
+| GLM | 0.97 | 1.00 | 0.94 | 0.99 | 0.95 | 1.00 | 0.92 |
+| GBM | 1.26 | 1.26 | 1.28 | 1.29 | 1.20 | 1.25 | 1.22 |
+| GBM calibrated | 1.00 | 1.00 | 1.01 | 0.95 | 0.97 | **1.25** | 0.98 |
+
+- **The GBM overestimates the effect by 20–30%, and the calibration removes it**
+  wherever selection was random: c = 0.78–0.84 with a standard error of 0.03–0.05. Under
+  the deterministic rule there is nothing to calibrate with, so the bias stays.
+- **One factor fixes the average, not the segments.** After calibration the GBM still
+  overstates the effect for claimants (1.19) and uncompetitive policies (1.10); the GLM is
+  within 0.04 in every segment.
+- **The design check is a reliable diagnostic.** For uncalibrated models its pooled ratio
+  tracks the true effect error closely (correlation 0.91 over all runs): GBM 1.28 against
+  a true 1.26, GLM 0.99 against 0.96. It is computed from the training data alone, so a
+  pricing team can use it on real data.
+- **For the ranking, the design matters little.** Differences between designs are mostly
+  within the noise between seeds. The deterministic rule ranks about as well as
+  randomization, because within a narrow leakage bin, choosing the most loss-making first
+  is nearly random with respect to elasticity. This contradicts expectation 1 for this
+  setting. It would not hold for a rule that selects by elasticity, such as the production
+  optimizer.
+- **Spreading amounts over the full range** helps the GBM slightly at most, and hurts the
+  GLM (gain lost 0.13 against 0.10 on synthetic smooth).
+
+### 3. Cost
+
+True expected gain at t = 0 against today's deterministic rule, CHF per policy (positive
+= costs more):
+
+| | randomized | no_spread | full_spread | low_coverage | high_coverage | r_inf |
+|---|---|---|---|---|---|---|
+| synthetic | 0.10 | 0.15 | 1.02 | 6.95 | −13.69 | −7.54 |
+| `eudirectlapse` | 0.78 | | | 7.09 | | −3.69 |
+
+- **Randomizing within bins costs CHF 0.10–0.78 per policy.**
+- The large numbers come from the volume of letters (30% instead of 40%, or 61%), not from
+  randomizing. With very inelastic customers, more increases always pay in this one-year
+  view, which ignores later cancellations.
+
+### 4. What individual elasticities are worth
+
+The gain lost by the truth itself when γ and β are averaged, CHF per policy per renewal
+at a 50% quota: 0.06–0.07 (smooth), 0.16–0.31 (interacting), 0.34–0.43 (u-shaped). For a
+portfolio of 500,000 policies that is roughly CHF 30,000–200,000 a year. It depends
+directly on the assumed spread of elasticities between policies; see the sensitivity
+sweep below.
+
+### 5. % or CHF
+
+**Not answerable at 100,000 policies.** The log-loss differences between fitting on %
+and on CHF are around 1e-5, and the right variant is picked about as often as by chance,
+even with amounts spread over the whole range. The learners perform about the same under
+both truths, so getting this wrong costs little here.
+
+### Next
+
+- **Portfolio-size sweep** (20,000 / 100,000 / 500,000) on the randomized design.
+- **Sensitivity to the assumed levels:** jump size, slope, and spread of elasticities.
+- **Tune the network's shrinkage** before drawing conclusions about it.
+- Possibly **calibration per segment** (shrunk toward one c), to fix the GBM's
+  remaining segment biases.
 
 ## Open points
 
