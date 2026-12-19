@@ -32,6 +32,9 @@ MODELS = {
     "gbm": LazyFactory("churn.models.gbm_softplus:SoftplusGBM", {"jump": True}),
     "net": LazyFactory("churn.models.alpha_beta_net:AlphaBetaModel", {"jump": True}),
 }
+# Effect calibrated with the randomized comparisons (churn.models.effect_calibrated).
+for _name in ["glm", "gbm", "net"]:
+    MODELS[f"{_name}_cal"] = LazyFactory("churn.models.effect_calibrated:EffectCalibrated", {"base": MODELS[_name]})
 
 
 def to_markdown(df: pd.DataFrame) -> str:

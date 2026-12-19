@@ -70,7 +70,8 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 - `src/churn/models/`: the α/β structure with three learners, `alpha_beta_net.py` (network),
   `glm_softplus.py`, `gbm_softplus.py` (LightGBM), each with an optional jump term
   (`jump=True`, `predict_components` → α, γ, β; starts from `_start.py`); baselines `glm.py`, `gbm_monotone.py`;
-  wrappers for any learner, `ab_calibrated.py` (A/B test calibration) and `debiased.py`
+  wrappers for any learner, `ab_calibrated.py` (A/B test calibration), `effect_calibrated.py`
+  (size of the churn effect from a randomized increase design, keeps α) and `debiased.py`
   (negative result)
 - `src/churn/isolation.py`: run work in a fresh process (PyTorch/LightGBM separation)
 - `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β; optional

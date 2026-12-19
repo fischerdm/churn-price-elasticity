@@ -27,7 +27,9 @@ needs from it:
 - design check: per bin, the model's predicted churn increase for the
   selected policies against the difference actually observed between
   selected and non-selected ones. It needs no truth, so it also works on
-  real data; it is only valid where selection within a bin is random
+  real data; it is only valid where selection within a bin is random. For a
+  model calibrated with the same comparison (``EffectCalibrated``) the ratio
+  is 1 by construction and checks nothing
 
 Reference amounts and bins come from the default randomized design applied to
 the test portfolio, so every design is scored on the same task.
@@ -217,16 +219,26 @@ def fit_and_evaluate(factory: Callable[[], object], train: DesignData, test: Des
     """Fit one model on the design data and score it. With compare_response,
     also fit it on the other dP (CHF vs %) and report which one has the lower
     log loss on the test portfolio."""
+    a = train.assignment
+
+    def fit(model, r):  # models with needs_design also get the design's strata and propensities
+        extra = {"strata": a["bin"].to_numpy(), "propensity": a["propensity"].to_numpy()} \
+            if getattr(model, "needs_design", False) else {}
+        return model.fit(train.X, train.dP(r), train.y, **extra)
+
     t0 = time.time()
-    model = factory().fit(train.X, train.dP(response), train.y)
+    model = fit(factory(), response)
     out = {"fit_seconds": time.time() - t0}
+    if hasattr(model, "c_") and hasattr(model, "n_strata_"):
+        out.update(effect_c=model.c_, effect_c_raw=model.c_raw_, effect_c_se=model.c_se_,
+                   effect_c_strata=model.n_strata_)
     out.update(recovery(model, test, response))
     out.update(calibration(model, test, response))
     out.update(ranking(model, test, response))
     out.update(design_check(model, train, response))
     if compare_response:
         other = "chf" if response == "pct" else "pct"
-        alt = factory().fit(train.X, train.dP(other), train.y)
+        alt = fit(factory(), other)
         ll = {r: log_loss(test.y, m.predict_proba(test.X, test.dP(r))) for r, m in [(response, model), (other, alt)]}
         out[f"logloss_{response}"], out[f"logloss_{other}"] = ll[response], ll[other]
         out["response_picked"] = min(ll, key=ll.get)
@@ -290,6 +302,7 @@ def summarize_design_sweep(results: pd.DataFrame, cols: Iterable[str] | None = N
     keys = ["shape", "response_true", "design", "model"]
     cols = [c for c in (cols or ["cost_per_policy", "gamma_ratio_all", "beta_ratio_all", "effect_ratio_all",
                                  "effect_ratio_loss_making", "effect_ratio_cap_200", "regret_q25", "regret_q50",
-                                 "regret_q75", "gain_lost_q50", "elasticity_value_q50", "precision_q25", "precision_q50", "spearman_within_bins", "check_ratio",
+                                 "regret_q75", "gain_lost_q50", "elasticity_value_q50", "precision_q25", "precision_q50", "spearman_within_bins",
+                                 "effect_c", "effect_c_se", "check_ratio",
                                  "check_ratio_se", "check_pred_vs_true", "response_correct"]) if c in results]
     return results.groupby(keys, sort=False)[cols].mean()

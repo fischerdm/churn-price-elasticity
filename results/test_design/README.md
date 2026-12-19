@@ -113,8 +113,14 @@ Company data cannot be used. Two sources:
   guaranteed by construction.
 - Leakage is in X. It is decided before the letter, so it does not break the rule that
   ΔP stays out of the trunk.
-- All data go into one fit. There is no separate test sample, so the scale calibration
-  (`ABCalibrated`) is not needed.
+- All data go into one fit.
+- **Calibrated variants** (`EffectCalibrated`, models `*_cal`) multiply γ and β by one
+  factor c. c is chosen so the predicted churn increase matches the difference observed
+  between randomly selected and non-selected policies within bins.
+  - α is unchanged, so the curve pivots at 'no letter'. The structure and the ranking
+    of policies are kept.
+  - The model says who reacts more, and the experiment says how much.
+  - After calibration, the design check on the same data is 1 by construction.
 
 ## Metrics
 
@@ -223,7 +229,11 @@ Mean of the fitted γ and β relative to the truth, smooth truth, reaction to %,
     converged; more patience or more regularization does not change this.
   - The design check flags it on the training data alone (pooled ratio 1.2–1.4 against
     about 1.0 for the GLM).
-  - Still open.
+  - Still open in the GBM itself, but the **calibrated variant** removes it: c ≈ 0.80–0.86
+    (± 0.03–0.05) brings the effect ratio to 0.96–0.99, with the ranking unchanged.
+    The GLM's c is about 1.
+  - Under the deterministic rule nothing can be calibrated (no randomized bins), so the
+    GBM stays about 25% too high: one more argument for randomizing.
 - **Under the assumed truth, individual elasticities are worth little for choosing who
   gets a letter**: at most about CHF 0.06 per policy at fixed amounts, because base churn
   dominates the churn increase. This follows from the assumed levels, so it is not yet a
