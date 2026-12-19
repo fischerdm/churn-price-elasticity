@@ -13,7 +13,11 @@ softplus GLM and the softplus GBM:
   monotonicity and the ranking of policies.
 - `_abshrink`: as `_ab`, with log c shrunk toward 0 in proportion to its
   standard error (prior sd 0.3)
-- `_testonly`: fit on the test policies only
+- `_testonly`: fit on the test policies only, with their total ΔP (so still
+  mostly tariff-driven, confounded variation)
+
+The method is explained in [APPROACH.md](../../APPROACH.md), 'Using A/B price
+tests'.
 
 **Metric.** `regret`: each policy's price change is optimized on a grid from
 −15% to +25%, maximizing (1 − p)·(margin + retention value + ΔP), once with the
@@ -87,7 +91,9 @@ uv run python scripts/run_scenarios.py --test-share 0.075 --reps 2 --no-dml \
 - **Shrinkage is a safety net for small tests.** It limits the damage when c is
   noisy, at the cost of part of the gain under hidden confounding.
 - **Test data alone is not enough.** `_testonly` is worst almost everywhere: too
-  few policies to learn β's pattern.
+  few policies to learn β's pattern, and its ΔP is still mostly the confounded
+  tariff change, so it does not fix hidden confounding either (regret 0.81–0.90
+  in `unobserved_confounding`).
 - **Tariff steps remain unsolved.** ±5% arms around price changes of up to
   +100% give a very uncertain c (standard error up to 1.8). Regret looks small
   there only because the optimal price sits at the +25% bound for most
