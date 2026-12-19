@@ -81,6 +81,8 @@ class ABCalibrated:
             raise ValueError("ABCalibrated needs test policies with at least two different arms")
 
         self.base_ = self.base().fit(X, dP, y)
+        if getattr(self.base_, "jump", False):
+            raise NotImplementedError(f"{type(self).__name__} does not support learners with jump=True")
         tariff = dP - a
         self.m_model_ = dP_model(self.seed).fit(_df(X), tariff)
 

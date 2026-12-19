@@ -56,6 +56,29 @@ class AlphaBetaNet(nn.Module):
 - **Regularization:** keep the β head small and use weight decay. β is much more weakly
   identified than α.
 
+### Extension: a jump for receiving an increase
+
+Customers often react to receiving an increase letter at all, beyond its size. The
+three learners can add a jump (`jump=True`):
+
+$$
+p = \sigma\big(\alpha(X) + \gamma(X)\cdot\mathbb{1}[\Delta P > 0] + \beta(X)\cdot\Delta P\big),
+\qquad \gamma(X) = \operatorname{softplus}\big(z_\gamma(X)\big) \ge 0
+$$
+
+Curves stay non-decreasing in ΔP for every policy: they step up by γ at ΔP = 0 and
+rise linearly after. ΔP still never enters the trunk; it appears only as the multiplier
+of β and through the indicator that multiplies γ.
+
+How γ and β are told apart:
+- **The jump** comes from comparing policies with and without a letter.
+- **The slope** comes from the spread of the amounts among policies that got one.
+
+When customers are very inelastic, this split is noisy. With learners that stop early,
+it also depends on the starting values, so with the jump they start from a fit with α
+linear in X and one γ and β for all policies (`models/_start.py`). See
+[results/test_design/](results/test_design/README.md).
+
 ## Critical rule: ΔP must not enter the trunk
 
 ΔP may appear in exactly one place: as the multiplier of β. The network that computes α

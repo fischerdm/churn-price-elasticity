@@ -182,7 +182,25 @@ Company data cannot be used. Two sources:
     the rules and rounded to whole CHF.
   - The production curve may differ; to be matched.
 
-Implemented in `churn.simulate_design` (step 1).
+Implemented in `churn.simulate_design` (step 1). The jump term is in the three
+learners (`jump=True`, step 2).
+
+## Early observations (step 2, not yet a study result)
+
+Mean of the fitted γ and β relative to the truth, smooth truth, reaction to %, over
+5 seeds:
+
+| | γ | β | Reading |
+|---|---|---|---|
+| GLM, data it can represent, 100k policies | 0.60–1.22 | 0.41–2.11 | Unbiased but very noisy |
+| GLM, data it can represent, 400k policies | 0.93–1.00 | 1.02–1.23 | Unbiased, usable |
+| GLM, design data, 200k | 0.49–0.60 | 2.19–2.69 | Biased: its linear form cannot follow the true shapes |
+| GBM, design data, 200k | 1.11–1.22 | 1.26–1.81 | Biased upward, moderately |
+
+- **Splitting the jump from a small slope needs large portfolios**, even with clean
+  randomization.
+- **The GBM's upward bias** fits the idea that α absorbs too little: loss-making
+  policies churn more and get letters more often. This is to be examined in the study.
 
 ## Open points
 

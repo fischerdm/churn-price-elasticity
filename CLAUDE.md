@@ -35,6 +35,13 @@ the target.
 - Confounders missing from X cannot be fixed with observational data, DML included.
   A/B price-test data can: `ABCalibrated` corrects β's scale from the randomized arms.
   It only helps when the test has enough policies; check `c_se_` (`results/ab_test/`).
+- With the jump term, splitting γ from a small β is noisy even under randomization:
+  at 100k policies the mean β scatters by about 2× between seeds, at 400k by about
+  20%. Judge such fits over several seeds, never one.
+- With the jump term, early-stopping learners (GBM, network) stay near their starting
+  values: a fixed start biased β by up to 4×. They start from `models/_start.py`
+  (α linear in X, constant γ and β); keep that start adjusted for X, because the
+  unadjusted fit is confounded and can pin β at zero, where the softplus is flat.
 
 ## Terminology
 
@@ -60,7 +67,8 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 ## Layout
 
 - `src/churn/models/`: the α/β structure with three learners, `alpha_beta_net.py` (network),
-  `glm_softplus.py`, `gbm_softplus.py` (LightGBM); baselines `glm.py`, `gbm_monotone.py`;
+  `glm_softplus.py`, `gbm_softplus.py` (LightGBM), each with an optional jump term
+  (`jump=True`, `predict_components` → α, γ, β; starts from `_start.py`); baselines `glm.py`, `gbm_monotone.py`;
   wrappers for any learner, `ab_calibrated.py` (A/B test calibration) and `debiased.py`
   (negative result)
 - `src/churn/isolation.py`: run work in a fresh process (PyTorch/LightGBM separation)

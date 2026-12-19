@@ -52,6 +52,8 @@ class Debiased:
         dP = np.asarray(dP, dtype=np.float64)
         m_oof = crossfit_dP(X, dP, n_splits=self.n_splits, seed=self.seed)  # each policy from a model that did not see it
         self.base_ = self.base().fit(X, dP - m_oof, y)
+        if getattr(self.base_, "jump", False):
+            raise NotImplementedError(f"{type(self).__name__} does not support learners with jump=True")
         self.m_model_ = dP_model(self.seed).fit(self._df(X), dP)  # for new policies
         return self
 
