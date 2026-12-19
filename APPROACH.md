@@ -120,6 +120,125 @@ Mitigations:
 - Residualize ΔP in a double-ML style: ΔP̃ = ΔP − Ê[ΔP | X], with cross-fitting, and use
   ΔP̃ in the β term. This is not exact under a logit link, but it is clearly more robust.
 - Use `prem_market` as an additional source of price variation.
+- Use A/B price tests where they exist (next section). They are the only fix for
+  confounders missing from X.
+
+## Using A/B price tests
+
+Code: `churn.models.ab_calibrated`. Results: [results/ab_test/](results/ab_test/README.md).
+
+### The test
+
+A random share of renewals (`test_share`) is put into a price test. Each test policy gets
+one of three arms a ∈ {−s, 0, +s} with equal probability (s = `test_spread`, default 5%),
+on top of the price the tariff would have set:
+
+$$
+\Delta P = \Delta P_{\text{tariff}} + a
+$$
+
+Arm 0 is the control group, which is still part of the test. Per policy we record whether it
+is in the test (`in_test`) and its arm (`test_offset`). On real data this means keeping the
+arm and the tariff price for each test policy; then ΔP_tariff = ΔP − a.
+
+### Why it helps
+
+The tariff part of ΔP is confounded: it depends on X, and possibly on drivers outside X.
+The arm is independent of all of them by design. So churn differences between arms measure
+the effect of price alone. This holds even when a confounder is missing from X, which no
+observational method can handle (DML included).
+
+The test has two drawbacks. It is small, and its arms are narrow. That is too little to learn
+how β varies over many features (see `TestOnly` below). So the work is split:
+**the observational data give β's pattern across policies, and the test gives its scale.**
+
+### Step 1: fit as usual
+
+Fit any α/β learner on all policies, test policies included, with their total ΔP. This
+gives α̂(X) and β̂(X).
+
+### Step 2: estimate one scale factor c from the arms
+
+On the test policies only, fit
+
+$$
+\operatorname{logit} p_i
+= \underbrace{\hat\alpha(X_i) + \hat\beta(X_i)\,\Delta P_{\text{tariff},i}}_{\text{fixed offset}}
++ c\cdot\hat\beta(X_i)\,a_i
+$$
+
+by maximum likelihood. Only c is estimated. The offset is the model's own prediction at
+the tariff price and stays fixed, so c is determined only by how churn differs between
+arms, the randomized part.
+
+- c is the ratio of the experimental slope to the model's slope. c = 1 means the test
+  agrees with the model. c = 1.9 means policies react 1.9 times as strongly as the model
+  says.
+- It is one number for all test policies. Policies where the arms carry the most
+  information (churn not near 0 or 1, large β̂) get the most weight.
+- `c_se_` is the standard error of log c, from the curvature of the likelihood. It treats
+  α̂ and β̂ as known, so it slightly understates the total uncertainty.
+- c is bounded to [0.05, 20].
+
+### Step 3: rotate each curve
+
+$$
+\beta(X) = c\,\hat\beta(X), \qquad
+\alpha(X) = \hat\alpha(X) + (1 - c)\,\hat\beta(X)\,m(X), \qquad
+m(X) = \hat E[\Delta P_{\text{tariff}} \mid X]
+$$
+
+At ΔP = m(X) the logit is unchanged, α̂ + β̂·m. Each policy's curve therefore pivots around
+the price change it typically receives, which is where the data fixed its level. Only the
+slope changes. Pivoting at ΔP = 0 instead would move the churn level at the prices that
+were actually observed whenever typical changes are not zero. m(X) is a gradient-boosting
+regression of the tariff price change on X (`diagnostics.dP_model`).
+
+What is kept:
+
+- the structure η = α(X) + β(X)·ΔP, with ΔP only as the multiplier of β
+- monotonicity: c > 0 and β̂ > 0, so β > 0
+- the ranking of policies by β
+- any learner can be used if it has `predict_alpha_beta`
+
+### Optional shrinkage (`prior_sd`)
+
+A small test gives a noisy c. With `prior_sd` set, log c is treated as a noisy measurement
+of a quantity that is a priori N(0, prior_sd²), centered on 'the model is right'. The
+posterior mean is
+
+$$
+\log c_{\text{used}} = \log \hat c \cdot \frac{\text{prior\_sd}^2}{\text{prior\_sd}^2 + \text{se}^2}
+$$
+
+With prior_sd = 0.3 (the `_abshrink` models), a test with se = 0.3 applies half of its
+correction, se = 0.15 applies 80%, and se = 1.4 applies about 4%. `c_raw_` keeps the value
+before shrinkage.
+
+### `TestOnly` (baseline only)
+
+This fits the learner on the test policies alone, with their total ΔP. It is **not** a
+clean experimental estimate. Most of the ΔP variation within the test still comes from
+the tariff (sd about 10 pp in the simulations, against about 4 pp from ±5% arms). The
+result is as confounded as the full fit, with less data. Keep it only as a baseline.
+
+### Assumptions and limits
+
+1. **One factor corrects the scale, not the pattern.** If the bias in β differs between
+   segments (for example, a hidden confounder acts only on young drivers), one c averages
+   over it. A c per segment would need a much larger test.
+2. **Linearity in ΔP.** c is measured within ±s of the tariff price and then applied to
+   the whole curve. If the true response is not linear in ΔP (threshold, asymmetric), the
+   local slope can differ from the slope at the prices the optimizer chooses. Arms should
+   cover the range of changes the pricing team intends to use.
+3. **Test size.** The standard error of log c falls roughly with 1/√(test policies) and
+   1/s. In the simulations it was about 0.3 with ~1,500 test policies and about 0.2 with
+   ~6,000. Check `c_se_` before using c. If it is about as large as the correction you
+   expect, shrink or do not calibrate.
+4. **Large tariff changes.** Arms of ±5% around changes of up to +100% (`tariff_steps`)
+   leave c essentially unidentified (se 0.5 to over 10).
+5. **Representative test.** c is applied to the whole portfolio, so test membership must
+   be random, or at least representative of the policies being priced.
 
 ## Baselines
 

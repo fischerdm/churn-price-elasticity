@@ -27,7 +27,11 @@ standard error of log c. With ``prior_sd`` set, log c is shrunk toward 0
 (no correction) in proportion to its noise: a noisy test barely changes the
 model, a precise one corrects it fully.
 
-``TestOnly``: fit the learner on the test policies alone. Clean but small.
+``TestOnly``: fit the learner on the test policies alone, with their total dP.
+Not a clean experimental estimate: most of their dP variation still comes from
+the tariff, so it is as confounded as the full fit, on less data. A baseline.
+
+Full description: APPROACH.md, 'Using A/B price tests'.
 
 Both need ``fit(X, dP, y, test_offset=..., in_test=...)``; ``run_sweep`` passes
 them for models with ``needs_test = True``.
