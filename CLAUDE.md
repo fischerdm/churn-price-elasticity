@@ -14,7 +14,11 @@ the target.
 - **Monotonicity is guaranteed by construction.** Churn probability must be non-decreasing
   in ΔP for every policy. Never trade this for lower bias. A debiasing idea is only
   acceptable if it keeps the structure η = α(X) + β(X)·ΔP with β > 0 (softplus).
-- **ΔP never enters the trunk.** ΔP appears only as the multiplier of β. Watch for hidden
+  Approved extension: a jump for receiving an increase letter at all,
+  η = α(X) + γ(X)·1[ΔP > 0] + β(X)·ΔP with γ ≥ 0 (softplus); see
+  `results/optimized_pricing/`.
+- **ΔP never enters the trunk.** ΔP appears only as the multiplier of β (and,
+  with the jump, through 1[ΔP > 0] as the multiplier of γ). Watch for hidden
   leakage: at most one premium level in X (see APPROACH.md, 'Critical rule').
 - **Causal ML (DML etc.) is a check, not the core.** Use it to sanity-check the α/β
   results (e.g. average effects), and explain it plainly.
