@@ -1,6 +1,6 @@
 # Study: a randomized increase design for learning the churn response
 
-**Status: core, portfolio-size and sensitivity sweeps done.** Values marked *(assumed)*
+**Status: core, portfolio-size, sensitivity and three-level sweeps done.** Values marked *(assumed)*
 are placeholders until real portfolio figures are available.
 
 ## Summary
@@ -49,9 +49,14 @@ the models as a pricing team would, and compare the estimates with the truth.
 - **Size of the test:** below about 50,000 policies only the average effect is usable;
   from about 100,000 also the ranking; from about 250,000 the GBM recovers individual
   patterns well.
+- **Amounts: a target in CHF with a small random band is enough.** A design that starts
+  from a maximum in % and reduces some increases to CHF 50 (with or without amounts in
+  between) learns β no better, and costs CHF 2–13 per policy instead of under 1. Its
+  cost can be estimated accurately from the fitted model, though.
 
 The details follow below: 'Results of the core sweep', 'Results of the
-portfolio-size sweep' and 'Results of the sensitivity sweep'.
+portfolio-size sweep', 'Results of the sensitivity sweep' and 'Results of the
+three-level design'.
 
 ## Question
 
@@ -123,6 +128,9 @@ the policy's cap.
 - **Coverage profile:** how low coverage goes in the contributing bins (for example
   5%, 20%, 50%). This is the main cost lever.
 - **Amount spread:** none (μ_b only), a narrow band, or the full allowed range.
+- **Three levels** (an alternative tested later): the bin sets a maximum in % of the
+  premium, and a random share of the increases is reduced to CHF 50 or to an amount in
+  between. See 'Results of the three-level design'.
 - **Portfolio size** *(assumed)*: about 20,000 (the size of `eudirectlapse`), 100,000 and
   500,000 policies.
 
@@ -145,6 +153,8 @@ $$
 - Levels *(assumed)*: base churn of about 8–10%, a letter raises churn by a few points,
   and the slope is small. The sensitivity sweep varies the jump, the slope and the
   spread of γ and β between policies (`TruthConfig.spread`).
+- **Curvature in ΔP** (`TruthConfig.dp_power`): concave or convex instead of a straight
+  line, to test whether a design can detect it.
 
 ## Data
 
@@ -214,6 +224,9 @@ Company data cannot be used. Two sources:
    the model's predicted churn increase for the selected policies with the observed
    difference between selected and non-selected policies, also pooled over bins with its
    standard error. It is undefined for a deterministic rule.
+6. **Three-level designs only:** a linearity check (observed minus predicted churn per
+   level, in standard errors) and the cost of the reductions against everyone at the
+   maximum, true and estimated with the fitted model.
 
 Implemented in `churn.evaluate_design`; run with `scripts/run_design_study.py`.
 
@@ -635,6 +648,134 @@ The calibrated GBM's mean γ and β against the truth (mean over shapes):
   every level except spread ≤ 0.5. On `eudirectlapse` (spread ≥ 1) the cost is 1.6–6 times one year's
   value, so it pays back only over several years. The randomization also buys the level
   calibration and the design check, which this comparison leaves out.
+
+## Results of the three-level design
+
+**The design.** Each leakage bin sets the maximum increase in % of the premium (from 18%
+for the most loss-making bins down to 6% for the most contributing, within the CHF
+rules). Who gets a letter is randomized as before. Among the policies with a letter, a
+random share is reduced to the minimum of CHF 50, a random share gets an amount drawn
+uniformly between CHF 50 and their maximum, and the rest get the maximum. Policies whose
+maximum would be below CHF 50 get no letter (14% of the synthetic portfolio).
+
+The idea: the increase starts from the maximum, as 'go to the max' would, and the test
+only reduces it. Increases at both ends of the range should help learn β, and the middle
+ones serve as a check that the response is linear in ΔP.
+
+**Setup.** Designs `levels_max` (everyone at the maximum, the reference),
+`levels_min10/25/50` (10/25/50% at CHF 50) and `levels_min25_mid10/25` (25% at CHF 50,
+10/25% in between), against `randomized` and `full_spread`. 100,000 policies, 3 shapes,
+glm / gbm / gbm_cal, 3 seeds, synthetic and `eudirectlapse`. A second run uses curved
+truths (`dp_power` 0.5 concave, 2 convex; synthetic, smooth). Files: `levels/synthetic/`,
+`levels/eudirectlapse/`, `levels/curvature/`. To reproduce:
+
+```bash
+for pf in synthetic eudirectlapse; do
+  uv run python scripts/run_design_study.py --portfolio $pf --n 100000 \
+      --designs randomized full_spread levels_max levels_min10 levels_min25 levels_min50 \
+                levels_min25_mid10 levels_min25_mid25 \
+      --shapes smooth interacting u_shaped --responses pct --models glm gbm gbm_cal --reps 3 \
+      --out results/test_design/levels/$pf
+done
+uv run python scripts/run_design_study.py --n 100000 --designs levels_min25 levels_min25_mid10 levels_min25_mid25 \
+    --shapes smooth --models glm gbm_cal --dp-powers 0.5 2 --reps 3 --out results/test_design/levels/curvature
+```
+
+### 1. β is not learned better than with today's design
+
+Calibrated GBM, mean β / true β over the 3 shapes (scatter between seeds in brackets),
+and the spread of increases within a leakage bin (sd of the increase in % of the
+premium, synthetic):
+
+| Design | Synthetic | `eudirectlapse` | Spread within a bin |
+|---|---|---|---|
+| randomized (CHF target ± 40) | 0.97 (0.10) | 0.93 (0.10) | 3.8 pp |
+| everyone at the maximum | 1.28 (0.43) | 0.89 (0.16) | 0.7 pp |
+| 10% at CHF 50 | 1.14 (0.16) | 0.91 (0.13) | 1.7 pp |
+| 25% at CHF 50 | 1.04 (0.18) | 1.03 (0.11) | 2.3 pp |
+| 50% at CHF 50 | 1.15 (0.17) | 0.98 (0.13) | 2.6 pp |
+| 25% at CHF 50, 25% in between | 1.07 (0.15) | 1.00 (0.13) | 2.3 pp |
+
+- **A maximum in % of the premium removes the natural spread.** With a target in CHF,
+  the same amount is a different percentage for each premium, so the increases in %
+  vary a lot even within one bin, at no cost. With the maximum in %, everyone in a bin
+  gets almost the same percentage, and β is barely identified.
+- **Reductions to CHF 50 bring part of the spread back, but less than today's design**,
+  even at 50%. In the contributing bins the maximum (about 6%) is close to CHF 50 (about
+  4.5%), so the range there is narrow.
+- **The ranking, the average effect and the calibration factor do not depend on the
+  design**: gain lost 0.13–0.15 (synthetic) and 0.16–0.17 (`eudirectlapse`) CHF per
+  policy for the GBM, calibrated effect 0.95–1.01, standard error of c about 0.04
+  everywhere. These come mainly from comparing policies with and without a letter.
+
+### 2. The reductions are expensive, and their cost is estimated accurately
+
+Cost of the reductions against everyone at the maximum, CHF per policy of the portfolio
+(mean over shapes and seeds):
+
+| | 10% at CHF 50 | 25% at CHF 50 | 50% at CHF 50 | 25% at CHF 50, 10% between | 25% at CHF 50, 25% between |
+|---|---|---|---|---|---|
+| Synthetic, true | 2.66 | 6.59 | 13.10 | 7.89 | 9.83 |
+| Synthetic, estimated | 2.68 | 6.64 | 13.16 | 7.94 | 9.88 |
+| `eudirectlapse`, true | 2.01 | 5.01 | 10.05 | 6.01 | 7.51 |
+| `eudirectlapse`, estimated | 2.00 | 4.99 | 9.99 | 5.98 | 7.47 |
+
+- With customers this inelastic, almost all of the revenue given up is lost; little
+  churn is avoided.
+- **The estimate from the fitted model is close to the true cost**: within 1.5% for
+  the calibrated GBM, within 3% for every learner, also under curved truths. The cost lies inside the tested range, so it
+  needs no extrapolation. A pricing team can therefore compute the cost of such a design
+  after the test, and before it with assumed parameters.
+- For comparison: randomizing amounts within bins today costs CHF 0.1–0.8 per policy.
+
+### 3. Curvature cannot be detected at these elasticities, and does not matter
+
+The check compares observed with predicted churn per level, within the randomized bins
+(`lin_z_*`, in standard errors). Two runs test it:
+
+- **Main sweep, straight-line truth:** the middle level has nothing to find. This run
+  tests for false alarms.
+- **Curvature run, curved truths** (`dp_power` 0.5 concave, 2 convex): this run tests
+  detection.
+
+**Even a perfect model could not see the curvature.** How far the true churn at the
+middle amounts departs from the straight line through the two ends (CHF 50 and the
+maximum), against the noise at the middle level (about 9,000 policies, 25% at CHF 50 and
+25% in between):
+
+| Truth | Churn at CHF 50 → at the maximum | Middle departs from the line by | Noise (se) | Expected z with a perfect model |
+|---|---|---|---|---|
+| Realistic slope, concave | 11.9% → 12.3% | +0.02 points | 0.34 points | +0.1 |
+| Realistic slope, convex | 11.5% → 12.8% | −0.12 points | 0.33 points | −0.4 |
+| Slope ×10, concave | 19.6% → 25.7% | +0.20 points | 0.41 points | +0.5 |
+| Slope ×10, convex | 14.0% → 32.8% | −1.91 points | 0.39 points | −4.9 |
+
+- **At realistic slopes, the whole curve between CHF 50 and the maximum rises by only
+  0.4–1.3 points of churn**, so a bend in it can only be a fraction of that, far below
+  the noise. Detecting the convex case would need about 25 times as many policies in
+  the middle group. The fitted models agree: the middle level's z-score is about the
+  same for concave, straight and convex truths (calibrated GBM 1.5–1.8, GLM 0.3–0.7).
+- **For the same reason it does not matter for decisions**: a bend of at most about 0.1
+  points leaves a straight line just as good inside the tested range.
+- **With a steep slope the check works** for a convex truth (z ≈ −5 to −6, tested in
+  `tests/test_evaluate_design.py`). A concave truth stays hard to detect, because it
+  rises steeply right after zero and the jump γ absorbs most of that.
+- **False alarms with the GBM**, even when the truth is straight: z ≈ +2.8 at CHF 50
+  (calibrated GBM) and −4.6 at the maximum (raw GBM). The per-level residuals mix
+  curvature with the model's own level errors. A contrast of the middle against the
+  line through the two ends would remove these; at these elasticities there is nothing
+  to detect, so it is not built.
+
+### 4. Reading
+
+- **Under the assumed (realistic) elasticities, the three-level design does not pay
+  off**: it costs CHF 2–13 per policy and learns β no better than today's design, which
+  costs under CHF 1.
+- **The cheapest variation in % comes from a CHF amount applied to different premiums,
+  plus a small random band.** If the business wants to start from the maximum, a small
+  random band below a maximum in CHF gives the same information cheaply.
+- The idea would pay off in a more elastic market, where curvature and the choice of
+  amount matter.
 
 ### Next
 

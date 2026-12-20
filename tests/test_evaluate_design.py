@@ -7,8 +7,8 @@ import pytest
 from scipy.special import expit
 
 from churn.evaluate_design import (
-    calibration, design_check, design_cost, fit_and_evaluate, ranking, recovery, run_design_sweep,
-    summarize_design_sweep,
+    calibration, design_check, design_cost, fit_and_evaluate, level_check, ranking, recovery, reduction_cost,
+    run_design_sweep, summarize_design_sweep,
 )
 from churn.models.glm_softplus import SoftplusGLM
 from churn.simulate_design import DESIGNS, simulate_design, synthetic_portfolio
@@ -99,3 +99,23 @@ def test_fit_and_evaluate_and_sweep():
     assert len(df) == 2 and set(df["design"]) == {"randomized", "deterministic"}
     assert df.loc[df["design"] == "deterministic", "cost_per_policy"].iloc[0] == pytest.approx(0)
     assert not summarize_design_sweep(df).empty
+
+
+def test_reduction_cost_of_three_level_design():
+    d = simulate_design(n=30_000, seed=4, design="levels_min25")
+    true_model = reduction_cost(Oracle(d), d, "pct")
+    assert true_model["reduction_cost_est"] == pytest.approx(true_model["reduction_cost_true"])
+    assert true_model["reduction_cost_true"] > 0  # inelastic customers: reductions forgo revenue
+    none = reduction_cost(Oracle(simulate_design(n=30_000, seed=4, design="levels_max")),
+                          simulate_design(n=30_000, seed=4, design="levels_max"), "pct")
+    assert none["reduction_cost_true"] == pytest.approx(0.0)
+
+
+def test_level_check_flags_a_curved_response():
+    # A steep, convex truth: the linear model misses the middle level by several standard errors.
+    pf = synthetic_portfolio(100_000, seed=2)
+    fit = lambda d: SoftplusGLM(jump=True).fit(d.X, d.dP("pct"), d.y)
+    curved = simulate_design(pf, "levels_min25_mid25", seed=2, beta_scale=10, dp_power=2.0)
+    straight = simulate_design(pf, "levels_min25_mid25", seed=2, beta_scale=10)
+    assert level_check(fit(curved), curved, "pct")["lin_z_mid"] < -3
+    assert abs(level_check(fit(straight), straight, "pct")["lin_z_mid"]) < 2

@@ -42,6 +42,11 @@ the target.
   values: a fixed start biased β by up to 4×. They start from `models/_start.py`
   (α linear in X, constant γ and β); keep that start adjusted for X, because the
   unadjusted fit is confounded and can pin β at zero, where the softplus is flat.
+- For learning β in the increase design, a CHF target with a small random band is
+  enough: the same CHF amount is a different % for each premium, which gives variation
+  for free. A maximum in % per bin removes it, and reducing increases to CHF 50 costs
+  CHF 2–13 per policy without learning β better (`results/test_design/`, three-level
+  design). At realistic slopes curvature in ΔP is undetectable and irrelevant.
 
 ## Terminology
 
@@ -58,6 +63,7 @@ uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --model
 uv run python scripts/run_scenarios.py --test-share 0.075 --models glm_softplus glm_softplus_ab   # with an A/B test
 uv run python scripts/run_design_study.py --designs randomized deterministic r_inf --reps 2   # test-design study
 uv run python scripts/run_design_study.py --designs randomized --gamma-scales 0.5 2 --spreads 0 2   # sensitivity to the truth levels
+uv run python scripts/run_design_study.py --designs levels_max levels_min25_mid25 --dp-powers 0.5 2   # three-level design, curved truths
 ```
 
 Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.
@@ -78,11 +84,13 @@ and keep such test modules and scripts free of module-level torch imports (scrip
 - `src/churn/simulate.py`: scenario generator (`SCENARIOS`) with known true α/β; optional
   A/B test arms (`test_share`)
 - `src/churn/simulate_design.py`: one renewal under a leakage-driven, randomized
-  increase design (CHF rules, true α/γ/β with a letter jump, % or CHF response);
+  increase design (CHF rules, true α/γ/β with a letter jump, % or CHF response,
+  adjustable levels, spread and curvature; three-level designs `levels_*`);
   synthetic or `eudirectlapse`-based portfolios (`results/test_design/`)
 - `src/churn/evaluate_design.py`: metrics for the test-design study (recovery per
   segment, effect calibration, ranking regret within leakage bins, design cost, a
-  design-based check that also works on real data); `scripts/run_design_study.py`
+  design-based check that also works on real data; for three-level designs a
+  linearity check and the reduction cost); `scripts/run_design_study.py`
 - `src/churn/evaluate.py`: multi-model sweep, metrics including `regret`
 - `src/churn/dml_check.py`: DML plausibility check
 - `src/churn/diagnostics.py`, `src/churn/data.py`: identification checks, data loading

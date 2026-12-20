@@ -8,6 +8,9 @@ contract contributes). Increases are driven by leakage: policies fall into
 leakage bins, and per bin a coverage curve gives the probability of an
 increase and an amount curve its target in CHF. Within a bin, who gets an
 increase and how much are random (unless the design is deterministic).
+Three-level designs (spread="levels") instead set a maximum in % of the
+premium per bin and reduce a random share of the increases to CHF 50 or to
+an amount in between.
 
 Increase rules, in CHF: I in {0} u [50, min(0.2 * AP, 200)], no decreases.
 A policy whose cap is below 50 (AP < 250) never gets an increase.
@@ -20,7 +23,9 @@ with gamma >= 0 the jump from receiving a letter at all and beta > 0 the
 slope. dP is the increase as a share of the policy's own premium
 (response="pct", dP = I / AP) or in CHF (response="chf", dP = I / AP_REF).
 AP_REF = 1,100 CHF, the average premium, so both variants have about the same
-average effect. Which variant holds in reality is unknown.
+average effect. Which variant holds in reality is unknown. With dp_power != 1
+the response is curved in dP (concave < 1, convex > 1), to test whether a
+design can detect it.
 
 Portfolios are fully synthetic or built from ``eudirectlapse`` (real policies,
 premiums rescaled to Swiss levels). The truth and the design are always
@@ -46,7 +51,8 @@ CAP_SHARE, CAP_CHF = 0.20, 200.0  # increase at most min(20% of AP, CHF 200)
 
 SHAPES = ("smooth", "interacting", "u_shaped")
 RESPONSES = ("pct", "chf")
-SPREADS = ("none", "band", "full")
+SPREADS = ("none", "band", "full", "levels")
+DP_REF = 0.10  # dp_power: curved truths cross the straight line at this dP
 
 
 # --------------------------------------------------------------------------- portfolio
@@ -162,6 +168,7 @@ class TruthConfig:
     beta_scale: float = 1.0
     alpha_shift: float = 0.0  # shifts the base churn rate (log-odds)
     spread: float = 1.0  # spread of gamma and beta between policies (0: constant, 1: as defined, 2: wider)
+    dp_power: float = 1.0  # shape in dP: beta * DP_REF * (dP / DP_REF)**dp_power; 1 linear, < 1 concave, > 1 convex
     hidden: float = 0.0  # effect of the hidden driver U on alpha (0: none)
 
     def __post_init__(self):
@@ -169,6 +176,8 @@ class TruthConfig:
             raise ValueError(f"shape {self.shape!r} is not one of {SHAPES}")
         if self.response not in RESPONSES:
             raise ValueError(f"response {self.response!r} is not one of {RESPONSES}")
+        if self.dp_power <= 0:
+            raise ValueError("dp_power must be positive (curves must rise with dP)")
 
 
 def true_alpha(d: pd.DataFrame, cfg: TruthConfig) -> np.ndarray:
@@ -263,8 +272,13 @@ class DesignConfig:
     amt_hi: float = 180.0  # target increase in CHF, most loss-making bins
     amt_mid: float = 0.0
     amt_steep: float = 30.0
-    spread: str = "band"  # "none": target only; "band": target +- band; "full": uniform on [50, cap]
+    spread: str = "band"  # "none": target only; "band": target +- band; "full": uniform on [50, cap];
+    #                       "levels": max per bin in % of AP, some reduced to the minimum or in between
     band: float = 40.0  # half-width in CHF for spread="band"
+    pct_lo: float = 0.06  # spread="levels": maximum increase in % of AP, most contributing bins
+    pct_hi: float = 0.18  # ... most loss-making bins (same curve shape as the amounts)
+    min_share: float = 0.0  # spread="levels": share of selected policies reduced to the minimum (CHF 50)
+    mid_share: float = 0.0  # ... share given a uniform amount between the minimum and their maximum
     deterministic: bool = False  # R0: per bin, select the most loss-making policies first
 
     def __post_init__(self):
@@ -273,6 +287,8 @@ class DesignConfig:
         for v in (self.cov_lo, self.cov_hi):
             if not 0.0 <= v <= 1.0:
                 raise ValueError("coverage must lie in [0, 1]")
+        if min(self.min_share, self.mid_share) < 0 or self.min_share + self.mid_share > 1:
+            raise ValueError("min_share and mid_share must be >= 0 and sum to at most 1")
 
 
 DESIGNS: dict[str, DesignConfig] = {
@@ -285,13 +301,27 @@ DESIGNS: dict[str, DesignConfig] = {
         DesignConfig("high_coverage", cov_lo=0.50),
         DesignConfig("deterministic", spread="none", deterministic=True),  # R0
         DesignConfig("r_inf", cov_lo=0.5, cov_hi=0.5, spread="full"),  # unrealistic upper bound
+        # Three levels: the bin sets the maximum in %; some selected policies are reduced
+        # to CHF 50 (min) or to an amount in between (mid, for the linearity check).
+        DesignConfig("levels_max", spread="levels"),  # everyone at the maximum: the reference
+        DesignConfig("levels_min10", spread="levels", min_share=0.10),
+        DesignConfig("levels_min25", spread="levels", min_share=0.25),
+        DesignConfig("levels_min50", spread="levels", min_share=0.50),
+        DesignConfig("levels_min25_mid10", spread="levels", min_share=0.25, mid_share=0.10),
+        DesignConfig("levels_min25_mid25", spread="levels", min_share=0.25, mid_share=0.25),
     ]
 }
+LEVELS = {"none": 0, "min": 1, "mid": 2, "max": 3}  # assignment["level"]
 
 
 def assign_increases(portfolio: Portfolio, design: DesignConfig, seed: int | None = 0) -> pd.DataFrame:
     """One row per policy: bin, eligibility, cap, target, propensity (the
-    probability of an increase), selected, amount in CHF."""
+    probability of an increase), selected, amount in CHF, and the level
+    (``LEVELS``; spread="levels" only, else max for every increase).
+
+    With spread="levels" the target is the policy's maximum, the bin's % of
+    its premium within the rules; a policy whose maximum is below CHF 50 is
+    not eligible (no letter for small increases)."""
     rng = np.random.default_rng(seed)
     n, rel = len(portfolio), portfolio.rel_leakage
     cap = np.minimum(CAP_SHARE * portfolio.AP, CAP_CHF)
@@ -305,6 +335,11 @@ def assign_increases(portfolio: Portfolio, design: DesignConfig, seed: int | Non
     bin_rel = np.array([np.median(rel[m]) if (m := eligible & (bins == b)).any() else 0.0 for b in range(n_bins)])
     coverage = step_curve(bin_rel, design.cov_lo, design.cov_hi, design.cov_mid, design.cov_steep)
     target = step_curve(bin_rel, design.amt_lo, design.amt_hi, design.amt_mid, design.amt_steep)
+    levels = design.spread == "levels"
+    if levels:
+        pct = step_curve(bin_rel, design.pct_lo, design.pct_hi, design.amt_mid, design.amt_steep)
+        max_amount = np.minimum(np.round(pct[bins] * portfolio.AP), np.floor(cap))
+        eligible = eligible & (max_amount >= MIN_INCREASE)
 
     if design.deterministic:
         selected = np.zeros(n, dtype=bool)
@@ -317,8 +352,16 @@ def assign_increases(portfolio: Portfolio, design: DesignConfig, seed: int | Non
         propensity = np.where(eligible, coverage[bins], 0.0)
         selected = rng.random(n) < propensity
 
-    base = target[bins]
-    if design.spread == "none":
+    base = max_amount if levels else target[bins]
+    level = np.full(n, LEVELS["max"])
+    if levels:
+        u = rng.random(n)
+        level = np.where(u < design.min_share, LEVELS["min"],
+                         np.where(u < design.min_share + design.mid_share, LEVELS["mid"], LEVELS["max"]))
+        amount = np.where(level == LEVELS["min"], MIN_INCREASE,
+                          np.where(level == LEVELS["mid"], rng.uniform(MIN_INCREASE, np.maximum(base, MIN_INCREASE)),
+                                   base))
+    elif design.spread == "none":
         amount = base
     elif design.spread == "band":
         amount = base + rng.uniform(-design.band, design.band, n)
@@ -327,9 +370,10 @@ def assign_increases(portfolio: Portfolio, design: DesignConfig, seed: int | Non
     # Whole CHF, never above the cap (round, then floor at the cap).
     amount = np.minimum(np.round(np.clip(amount, MIN_INCREASE, cap)), np.floor(cap))
     amount = np.where(selected, amount, 0.0)
+    level = np.where(selected, level, LEVELS["none"])
 
     return pd.DataFrame({"bin": bins, "eligible": eligible, "cap": cap, "target": np.where(eligible, base, 0.0),
-                         "propensity": propensity, "selected": selected, "amount": amount})
+                         "propensity": propensity, "selected": selected, "amount": amount, "level": level})
 
 
 # --------------------------------------------------------------------------- simulation
@@ -373,7 +417,9 @@ class DesignData:
         (scalar or per policy); 0 means no letter."""
         amount = np.broadcast_to(np.asarray(amount, np.float64), self.y.shape)
         dP = self.dP(self.truth.response, amount)
-        return expit(self.alpha + self.gamma * (amount > 0) + self.beta * dP)
+        k = self.truth.dp_power
+        shape = dP if k == 1.0 else DP_REF * (dP / DP_REF) ** k
+        return expit(self.alpha + self.gamma * (amount > 0) + self.beta * shape)
 
     def true_gain(self, amount) -> np.ndarray:
         """True expected change in leakage from the increase, against no letter:

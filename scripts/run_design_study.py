@@ -6,6 +6,7 @@
     uv run python scripts/run_design_study.py --shapes smooth interacting --responses pct chf --compare-response
     uv run python scripts/run_design_study.py --designs randomized --sizes 20000 100000 500000   # portfolio size
     uv run python scripts/run_design_study.py --designs randomized --gamma-scales 0.5 2 --spreads 0 2   # sensitivity
+    uv run python scripts/run_design_study.py --designs levels_max levels_min25_mid25 --dp-powers 0.5 2   # three levels
 
 The sensitivity options vary one truth level at a time around the default
 (1.0): each value given yields one truth, plus the default itself.
@@ -68,12 +69,15 @@ def main() -> None:
     ap.add_argument("--beta-scales", nargs="*", type=float, default=[], help="slope relative to the default")
     ap.add_argument("--spreads", nargs="*", type=float, default=[],
                     help="spread of elasticities between policies (0: constant, 1: default)")
+    ap.add_argument("--dp-powers", nargs="*", type=float, default=[],
+                    help="curvature of the true response in dP (1: linear, < 1 concave, > 1 convex)")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "test_design")
     args = ap.parse_args()
 
     levels = [{}] + [{k: v} for k, vals in [("gamma_scale", args.gamma_scales), ("beta_scale", args.beta_scales),
-                                             ("spread", args.spreads)] for v in vals if v != 1.0]
+                                             ("spread", args.spreads), ("dp_power", args.dp_powers)]
+                       for v in vals if v != 1.0]
     truths = [TruthConfig(shape=s, response=r, hidden=args.hidden, **lv)
               for s in args.shapes for r in args.responses for lv in levels]
     sizes = args.sizes or [args.n]
