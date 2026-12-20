@@ -30,9 +30,51 @@ $$
 So monotonicity is guaranteed **by construction**, for every policy.
 Softplus is preferred over `exp`: it grows only linearly, which makes training more stable.
 
-### Architecture
+**The method is this structure, not a particular learner.** Any learner that turns X
+into α(X) and z_β(X) can fill it in, and the guarantees (monotone curves, ΔP only as
+the multiplier of β, an interpretable β per policy) hold for all of them.
 
-A neural network (PyTorch) with a shared trunk and two heads:
+We call it the **α/β structure**. With the jump for receiving an increase (see below) it
+has a third part, γ(X) = softplus(z_γ(X)) ≥ 0, and everything said here about β holds
+for γ too: the learner computes it from X only, and the guarantees are kept.
+
+### Learners
+
+Three learners are implemented. They share `fit(X, dP, y)`, `predict_proba(X, dP)` and
+`predict_alpha_beta(X)`. Each can add the jump below (`jump=True`); then
+`predict_components(X)` returns α, γ and β.
+
+| Learner | α(X), z_β(X) and, with the jump, z_γ(X) | Fitted by | Use it when |
+|---|---|---|---|
+| `SoftplusGBM` | boosted trees (LightGBM), one output per part | custom log-loss objective, early stopping | **default for real tabular data** and portfolios from about 100,000 policies; γ and β non-linear in X or with interactions |
+| `SoftplusGLM` | linear in X | L-BFGS with an L2 penalty | small portfolios, γ and β close to linear in X, or when a transparent model is needed |
+| `AlphaBetaModel` | a neural network with a shared trunk and one head per part | Adam on the log loss, weight decay | optional; flexible, but its heads need tuning |
+
+What the results say ([results/](results/)):
+
+- **No learner wins everywhere.** In the scenario sweep the GLM is best when β is close to
+  linear in X, the GBM when β is non-linear. The network mostly lies between the two and
+  is clearly best in no scenario.
+- **On real features the GBM is the safer choice.** In the test-design study on
+  `eudirectlapse` features, it loses about half as much as the GLM when choosing who
+  gets an increase, at every portfolio size.
+- **The GBM can misjudge the size of the effect** (by 10–45% in the test-design study),
+  so check and calibrate it with randomized data where available (see the sections on
+  A/B tests and on the randomized increase design).
+- **The network is not tuned.** With the jump term its γ and β heads were over-shrunk
+  and it learned almost no individual elasticity.
+
+**GBM.** LightGBM with two outputs per policy (three with the jump) and a custom
+objective: the trees split only on X, and ΔP enters only through the gradients of the
+β output (and, with the jump, of the γ output through 1[ΔP > 0]). Gradients and
+Gauss-Newton Hessians are in `models/gbm_softplus.py`.
+
+**GLM.** α(X) = a₀ + X·a and β(X) = softplus(b₀ + X·b), with the jump also
+γ(X) = softplus(g₀ + X·g), on standardized X, with an L2 penalty on a, b and g but not
+on the intercepts.
+
+**Network.** The trunk sees only X, and two heads give α and z_β (a third head gives z_γ
+with the jump). It shows the idea most directly:
 
 ```python
 class AlphaBetaNet(nn.Module):
@@ -53,13 +95,35 @@ class AlphaBetaNet(nn.Module):
 ```
 
 - **Loss:** binary cross-entropy on the logit (`BCEWithLogitsLoss`).
-- **Regularization:** keep the β head small and use weight decay. β is much more weakly
-  identified than α.
+- **Regularization:** keep the β head small and use weight decay.
+
+**For every learner: β and γ are weakly identified.** The data contain much less
+information about them than about α:
+
+- **α** is learned from every policy: each one says something about base churn.
+- **β** is learned only from how churn changes with the size of the price change. When
+  the changes are small and customers inelastic, the effect is small against the noise.
+  In the test-design study the slope adds about one point of churn over the whole
+  tested range, and at 100,000 policies the mean β varied by a factor of about 2 between
+  seeds.
+- **γ** is learned only from comparing policies with and without an increase. It trades
+  off against β (a larger jump with a flatter slope gives almost the same churn) and
+  against α when increases go mainly to certain policies.
+
+So many values of β and γ fit the data almost equally well, and a flexible learner
+fills that freedom with noise: it reports differences between policies that are not
+real. Regularization pulls β and γ toward one common value unless the data clearly
+show otherwise: the GLM penalizes the coefficients of X but not the intercept, the GBM
+stops early, and the network uses weight decay on its heads. Too much of it removes
+real differences, as with the untuned network. Check β's bias per scenario, not only
+the overall fit.
 
 ### Extension: a jump for receiving an increase
 
-Customers often react to receiving an increase letter at all, beyond its size. The
-three learners can add a jump (`jump=True`):
+Customers often react to receiving an increase letter at all, beyond its size. This is
+natural with multi-year contracts and tacit renewal: without a notice the contract runs
+on, while a notice draws attention to the price and typically gives a right to cancel.
+The three learners can add a jump (`jump=True`):
 
 $$
 p = \sigma\big(\alpha(X) + \gamma(X)\cdot\mathbb{1}[\Delta P > 0] + \beta(X)\cdot\Delta P\big),
@@ -81,8 +145,9 @@ linear in X and one γ and β for all policies (`models/_start.py`). See
 
 ## Critical rule: ΔP must not enter the trunk
 
-ΔP may appear in exactly one place: as the multiplier of β. The network that computes α
-and β must see only X.
+ΔP may appear in exactly one place: as the multiplier of β (and, with the jump, through
+1[ΔP > 0] as the multiplier of γ). Whatever computes α, β and γ (network trunk,
+trees, linear predictor) must see only X.
 
 **Why.** If ΔP is also fed into the trunk (input `[X, ΔP]`), both heads become functions
 of ΔP:
@@ -101,15 +166,15 @@ $$
 Consequences:
 
 1. **Monotonicity is lost.** ∂α/∂ΔP and ∂β/∂ΔP can be arbitrarily negative, so the
-   network can learn non-monotone, wiggly curves. The softplus on β no longer helps.
+   learner can produce non-monotone, wiggly curves. The softplus on β no longer helps.
 2. **Interpretability is lost.** α is no longer 'the level at ΔP = 0' and β is no longer
    'the elasticity of this policy'. They are just intermediate quantities of an arbitrary
-   network.
+   model.
 3. **It collapses into a black box.** The model is effectively a generic classifier in
    (X, ΔP), which is exactly what the structure was meant to avoid.
 
 **Hidden leakage.** Make sure ΔP cannot be reconstructed from X. If X contains both
-`prem_last` and `prem_final`, the network can recover ΔP internally and silently break the
+`prem_last` and `prem_final`, the learner can recover ΔP internally and silently break the
 structure. Include at most one premium level in X (e.g. `prem_last`). The change belongs
 exclusively in ΔP.
 
@@ -140,11 +205,15 @@ drivers also affect churn behavior. As a result, a naive β is biased.
 Mitigations:
 
 - Put every driver of the price change into X, so it reaches α.
-- Residualize ΔP in a double-ML style: ΔP̃ = ΔP − Ê[ΔP | X], with cross-fitting, and use
-  ΔP̃ in the β term. This is not exact under a logit link, but it is clearly more robust.
 - Use `prem_market` as an additional source of price variation.
-- Use A/B price tests where they exist (next section). They are the only fix for
-  confounders missing from X.
+- Use randomized price variation where it exists: A/B price tests on top of the tariff,
+  or increases randomized within bins (next two sections). Randomization is the only fix
+  for confounders missing from X.
+
+Tried and rejected: residualizing ΔP in a double-ML style (ΔP̃ = ΔP − Ê[ΔP | X] in the
+β term, `models/debiased.py`). It does not remove β's bias; it flattens β across
+policies ([results/debiasing/](results/debiasing/README.md)). Double ML remains useful
+as an independent check of the average effect (`churn.dml_check`), not as the model.
 
 ## Using A/B price tests
 
@@ -222,7 +291,8 @@ What is kept:
 - the structure η = α(X) + β(X)·ΔP, with ΔP only as the multiplier of β
 - monotonicity: c > 0 and β̂ > 0, so β > 0
 - the ranking of policies by β
-- any learner can be used if it has `predict_alpha_beta`
+- any learner can be used if it has `predict_alpha_beta` (without the jump; with the
+  jump, use the randomized increase design below)
 
 ### Optional shrinkage (`prior_sd`)
 
@@ -263,46 +333,68 @@ result is as confounded as the full fit, with less data. Keep it only as a basel
 5. **Representative test.** c is applied to the whole portfolio, so test membership must
    be random, or at least representative of the policies being priced.
 
+## Using a randomized increase design
+
+Code: `churn.models.effect_calibrated`. Study: [results/test_design/](results/test_design/README.md).
+
+When increases are driven by a rule (for example by leakage, in bins) but **who** gets
+an increase within a bin, and how much, is left to chance, the policies without an
+increase in a bin are a fair comparison group for those with one. The observed churn
+difference within the bin is then the true effect of the increase there, free of any
+confounding.
+
+`EffectCalibrated(learner)` uses this like the A/B calibration above, but for the total
+effect of an increase, jump included:
+
+1. Fit any learner with the jump on all data, as usual.
+2. Choose one factor c so that the model's predicted effect, pooled over the randomized
+   bins, matches the observed one.
+3. Use α(X), c·γ(X) and c·β(X). α is unchanged, so each curve pivots at 'no increase',
+   where base churn is learned from the policies without one.
+
+The structure, monotonicity and the ranking of policies are kept. The same comparison,
+without correcting, is a check of any model on real data (`evaluate_design.design_check`);
+once it has been used for the correction, an independent check needs fresh data.
+
+Main findings from the study: the average effect is learned well (with calibration for
+the GBM); who reacts more is learned by the GBM from about 100,000 policies; the split
+between jump and slope, and any extrapolation beyond the tested amounts, is not
+reliable when amounts are small and the slope is flat.
+
 ## Baselines
 
-1. **Logistic GLM** with ΔP and selected ΔP × X interactions (classic actuarial approach).
-2. **LightGBM with `monotone_constraints` on ΔP.** It also gives monotone curves, without
-   a parametric form. This is a strong, honest benchmark.
-3. **α/β network** (this approach). Its advantage is an interpretable β per policy, which
-   is directly usable for segmentation and price optimization.
+Two models outside the α/β structure, as benchmarks:
+
+1. **Logistic GLM** with ΔP and selected ΔP × X interactions (`ChurnGLM`, the classic
+   actuarial approach). Its β can turn negative.
+2. **LightGBM with `monotone_constraints` on ΔP** (`MonotoneGBM`). It also gives
+   monotone curves, without a parametric form, but no explicit β per policy. A strong,
+   honest benchmark for the fit.
+
+The α/β learners add an interpretable β (and γ) per policy, directly usable for
+segmentation and price optimization.
 
 ## Evaluation
 
-- **Prediction:** log-loss, AUC, and calibration per ΔP bucket.
-- **Elasticity:** parameter recovery on synthetic data (correlation and RMSE of β̂ vs. β).
-  On real data, check the plausibility of the β distribution across segments.
-- **Application demo:** expected profit per policy
-  `(1 − p(ΔP)) · (prem_last · (1 + ΔP) − prem_pure)`, and from it the optimal ΔP per
-  segment.
+- **Fit:** log-loss, AUC, and calibration per ΔP bucket.
+- **Elasticities:** recovery on simulated data with a known truth (correlation and bias
+  of β̂ and γ̂ against β and γ), reported **per scenario**, never only on average. Large
+  β biases are flagged, because β feeds tariff optimization.
+- **Decisions:** `regret` (the profit lost when prices are optimized with the model
+  instead of the truth) in the scenario sweep, and the gain lost when choosing who gets
+  an increase in the test-design study.
+- **Checks on real data:** the double-ML average effect (`churn.dml_check`) and, with a
+  randomized design, the design-based check.
 
-## Proposed repo layout
+## Status and results
 
-```
-churn-price-elasticity/
-├── pyproject.toml          # torch, lightgbm, pandas, pyreadr, scikit-learn
-├── data/                   # raw/ (eudirectlapse.rda), processed/
-├── src/churn/
-│   ├── data.py             # loading, feature engineering, ΔP
-│   ├── simulate.py         # synthetic data with known α, β
-│   ├── models/
-│   │   ├── glm.py
-│   │   ├── gbm_monotone.py
-│   │   └── alpha_beta_net.py
-│   ├── debias.py           # residualization of ΔP (cross-fitting)
-│   └── evaluate.py         # metrics, calibration, curve plots
-├── notebooks/              # EDA, results
-└── tests/                  # parameter recovery on simulated data
-```
+Each study has a folder in [results/](results/) with a README:
 
-## Roadmap
-
-1. Build the simulation and the α/β network, and show that parameters are recovered.
-2. Load `eudirectlapse` and do EDA: ΔP distribution and churn rate by ΔP bucket.
-3. Fit the baselines: GLM and monotone LightGBM.
-4. Train the α/β network on real data, with and without debiasing.
-5. Compare the models and build the price-optimization demo.
+- [scenario_sweep.md](results/scenario_sweep.md): the learners across simulated
+  scenarios. No learner wins everywhere.
+- [debiasing/](results/debiasing/README.md): residualizing ΔP does not fix β's bias
+  (negative result).
+- [ab_test/](results/ab_test/README.md): A/B calibration of β's scale; it helps only
+  when the test has enough policies.
+- [test_design/](results/test_design/README.md): a randomized increase design at t = 0,
+  with the jump term, portfolio size and sensitivity to the assumed levels.

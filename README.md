@@ -38,15 +38,17 @@ data = simulate("tariff_steps", n=10_000, unobserved=0.5)
 
 | Model | Monotone in ΔP | Per-policy β |
 |---|---|---|
-| `AlphaBetaModel`: the α/β network (the method) | by construction | yes, always > 0 |
-| `SoftplusGLM`: same α/β structure, α and β linear in X | by construction | yes, always > 0 |
-| `SoftplusGBM`: same α/β structure, α and β from LightGBM | by construction | yes, always > 0 |
+| `SoftplusGBM`: α/β structure, α and β from LightGBM (default for real data) | by construction | yes, always > 0 |
+| `SoftplusGLM`: α/β structure, α and β linear in X | by construction | yes, always > 0 |
+| `AlphaBetaModel`: α/β structure, α and β from a neural network | by construction | yes, always > 0 |
 | `ChurnGLM`: logistic GLM with ΔP × feature interactions | no | yes, can be < 0 |
 | `MonotoneGBM`: LightGBM with a monotone constraint on ΔP | by constraint | no |
 
 The first three share one structure, logit p = α(X) + softplus(f(X))·ΔP; only the learner
-for α and β differs. All models share `fit(X, dP, y)` and `predict_proba(X, dP)`; those
-with a per-policy β also have `predict_alpha_beta(X)`.
+for α and β differs. The structure is the method; which learner fits best depends on the
+data (see [APPROACH.md](APPROACH.md), 'Learners'). All models share `fit(X, dP, y)` and
+`predict_proba(X, dP)`; those with a per-policy β also have `predict_alpha_beta(X)`.
+With the jump below, the three α/β learners also have a per-policy γ.
 
 Run all models across all scenarios (results go to `results/`):
 
