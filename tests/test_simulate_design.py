@@ -4,7 +4,7 @@ import pytest
 
 from churn.data import DEFAULT_RAW_PATH
 from churn.simulate_design import (
-    AP_REF, CAP_CHF, DESIGNS, MIN_INCREASE, DesignConfig, TruthConfig, simulate_design,
+    AP_REF, CAP_CHF, DESIGNS, DP_REF, LEVELS, MIN_INCREASE, DesignConfig, TruthConfig, simulate_design,
     step_curve, synthetic_portfolio,
 )
 
@@ -108,6 +108,42 @@ def test_spread_of_elasticities():
         assert f.mean() == pytest.approx(b.mean(), rel=0.03) and w.mean() == pytest.approx(b.mean(), rel=0.03)
         assert f.std() < 1e-9 and 1.6 * b.std() < w.std() and (w > 0).all()
         assert np.corrcoef(b, w)[0, 1] > 0.9  # same ranking of policies
+
+
+def test_three_level_design():
+    pf = synthetic_portfolio(40_000, seed=7)
+    d = simulate_design(pf, "levels_min25_mid25", seed=7)
+    a, ap = d.assignment, pf.AP
+    sel, level, amt, mx = (a[c].to_numpy() for c in ["selected", "level", "amount", "target"])
+    # The rules still hold, and the maximum is the bin's % of the premium within them.
+    assert (amt[sel] >= MIN_INCREASE).all() and (amt <= np.minimum(0.2 * ap, CAP_CHF) + 1e-9).all()
+    assert (mx[a["eligible"]] >= MIN_INCREASE).all()  # maximum below CHF 50: no letter
+    # Levels: min at CHF 50, mid in between, max at the policy's maximum, in the chosen shares.
+    assert (level[~sel] == LEVELS["none"]).all()
+    assert (amt[level == LEVELS["min"]] == MIN_INCREASE).all()
+    assert (amt[level == LEVELS["max"]] == mx[level == LEVELS["max"]]).all()
+    mid = level == LEVELS["mid"]
+    assert ((amt[mid] >= MIN_INCREASE) & (amt[mid] <= mx[mid])).all()
+    shares = pd.Series(level[sel]).value_counts(normalize=True)
+    np.testing.assert_allclose(shares[[1, 2, 3]], [0.25, 0.25, 0.5], atol=0.02)
+    # Everyone at the maximum: the same policies get a letter, with no reductions.
+    ref = simulate_design(pf, "levels_max", seed=7)
+    np.testing.assert_array_equal(ref.assignment["selected"], sel)
+    assert (ref.amount[sel] == mx[sel]).all()
+    with pytest.raises(ValueError):
+        DesignConfig(spread="levels", min_share=0.7, mid_share=0.5)
+
+
+def test_curved_response():
+    pf = synthetic_portfolio(5_000, seed=8)
+    at = lambda k, pct: simulate_design(pf, seed=8, dp_power=k).true_proba(pct * pf.AP)
+    for k in [0.5, 2.0]:
+        np.testing.assert_allclose(at(k, DP_REF), at(1.0, DP_REF))  # crosses the line at DP_REF
+        p = np.column_stack([at(k, x) for x in [0.05, 0.1, 0.15, 0.2]])
+        assert (np.diff(p, axis=1) > 0).all()  # still rising in dP
+    assert (at(2.0, 0.2) > at(1.0, 0.2)).all() and (at(0.5, 0.2) < at(1.0, 0.2)).all()
+    with pytest.raises(ValueError):
+        TruthConfig(dp_power=0)
 
 
 def test_true_gain_counterfactual(data):

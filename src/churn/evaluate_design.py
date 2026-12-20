@@ -54,7 +54,7 @@ from sklearn.metrics import log_loss
 
 from .isolation import new_worker
 from .simulate_design import (
-    DESIGNS, DesignConfig, DesignData, Portfolio, TruthConfig, eudirect_portfolio, simulate_design,
+    DESIGNS, LEVELS, DesignConfig, DesignData, Portfolio, TruthConfig, eudirect_portfolio, simulate_design,
     synthetic_portfolio,
 )
 
@@ -205,6 +205,53 @@ def design_check(model, train: DesignData, response: str) -> dict:
     }
 
 
+def level_check(model, train: DesignData, response: str) -> dict:
+    """Linearity check for three-level designs: among selected policies in
+    randomized bins, observed minus predicted churn per level (min, mid, max).
+
+    The model is linear in dP, so if the true response is curved, the
+    middle level departs from the line through the ends: concave truths
+    give a positive residual in the middle, convex ones a negative one.
+    lin_z_mid is that residual in standard errors (|z| > 2: the straight
+    line does not hold over the tested range)."""
+    a = train.assignment
+    level, prop = a["level"].to_numpy(), a["propensity"].to_numpy()
+    rand = (prop > 0) & (prop < 1)
+    p = _proba(model, train, train.amount, response)
+    out = {}
+    for name in ("min", "mid", "max"):
+        m = rand & (level == LEVELS[name])
+        if m.sum() < 30:
+            out[f"lin_resid_{name}"] = out[f"lin_z_{name}"] = np.nan
+            continue
+        resid = float(np.mean(train.y[m] - p[m]))
+        se = float(np.sqrt(np.sum(p[m] * (1 - p[m]))) / m.sum())
+        out[f"lin_resid_{name}"], out[f"lin_z_{name}"] = resid, resid / se
+    return out
+
+
+def reduction_cost(model, train: DesignData, response: str) -> dict:
+    """Cost of the reductions in a three-level design, CHF per policy: the
+    expected gain if every selected policy had got its maximum, minus the
+    gain at the amounts actually given. True (known parameters) and
+    estimated (fitted model, as a pricing team would compute it on real
+    data). Both lie inside the tested range, so no extrapolation is needed."""
+    a = train.assignment
+    sel = a["selected"].to_numpy()
+    full = np.where(sel, a["target"].to_numpy(), 0.0)  # target = the policy's maximum
+    amount, L = train.amount, train.portfolio.leakage
+    p0 = _proba(model, train, 0.0, response)
+
+    def est_gain(amt):
+        p1 = _proba(model, train, amt, response)
+        return np.where(amt > 0, (1 - p1) * amt - (p1 - p0) * L, 0.0)
+
+    true = float(np.mean(train.true_gain(full) - train.true_gain(amount)))
+    est = float(np.mean(est_gain(full) - est_gain(amount)))
+    return {"reduction_cost_true": true, "reduction_cost_est": est,
+            "reduction_cost_ratio": est / true if true != 0 else np.nan}
+
+
 def design_cost(portfolio: Portfolio, design: DesignConfig, truth: TruthConfig, seed: int = 0,
                 reference: DesignConfig = DESIGNS["deterministic"]) -> dict:
     """True expected gain at t = 0 (CHF per policy) of the design and of the
@@ -238,6 +285,9 @@ def fit_and_evaluate(factory: Callable[[], object], train: DesignData, test: Des
     out.update(calibration(model, test, response))
     out.update(ranking(model, test, response))
     out.update(design_check(model, train, response))
+    if train.design.spread == "levels":
+        out.update(level_check(model, train, response))
+        out.update(reduction_cost(model, train, response))
     if compare_response:
         other = "chf" if response == "pct" else "pct"
         alt = fit(factory(), other)
@@ -257,7 +307,7 @@ def _portfolio(source: str, n: int | None, seed: int) -> Portfolio:
 
 
 # Truth levels varied in the sensitivity sweep (TruthConfig fields).
-SENSITIVITY = ("gamma_scale", "beta_scale", "spread")
+SENSITIVITY = ("gamma_scale", "beta_scale", "spread", "dp_power")
 
 
 def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterable[str | DesignConfig] = ("randomized",),
@@ -316,5 +366,7 @@ def summarize_design_sweep(results: pd.DataFrame, cols: Iterable[str] | None = N
                                  "effect_ratio_loss_making", "effect_ratio_cap_200", "regret_q25", "regret_q50",
                                  "regret_q75", "gain_lost_q50", "elasticity_value_q50", "precision_q25", "precision_q50", "spearman_within_bins",
                                  "effect_c", "effect_c_se", "check_ratio",
-                                 "check_ratio_se", "check_pred_vs_true", "response_correct"]) if c in results]
+                                 "check_ratio_se", "check_pred_vs_true", "response_correct",
+                                 "lin_z_min", "lin_z_mid", "lin_z_max", "reduction_cost_true",
+                                 "reduction_cost_est"]) if c in results]
     return results.groupby(keys, sort=False)[cols].mean()
