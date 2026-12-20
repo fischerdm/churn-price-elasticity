@@ -720,18 +720,38 @@ Cost of the reductions against everyone at the maximum, CHF per policy of the po
   after the test, and before it with assumed parameters.
 - For comparison: randomizing amounts within bins today costs CHF 0.1–0.8 per policy.
 
-### 3. The linearity check does not work at these elasticities
+### 3. Curvature cannot be detected at these elasticities, and does not matter
 
 The check compares observed with predicted churn per level, within the randomized bins
-(`lin_z_*`, in standard errors).
+(`lin_z_*`, in standard errors). Two runs test it:
 
-- **No detection at realistic slopes.** The middle level's z-score is about the same
-  for concave, straight and convex truths (calibrated GBM 1.5–1.8, GLM 0.3–0.7). With a
-  slope this flat, curvature changes churn at the middle amounts by about 0.1 points,
-  below the noise.
-- **It does detect curvature where it matters**: with a slope 10× steeper, a convex
-  truth gives z ≈ −6 in the middle (tested in `tests/test_evaluate_design.py`). A
-  concave truth is detected less well, because the jump absorbs its steep start.
+- **Main sweep, straight-line truth:** the middle level has nothing to find. This run
+  tests for false alarms.
+- **Curvature run, curved truths** (`dp_power` 0.5 concave, 2 convex): this run tests
+  detection.
+
+**Even a perfect model could not see the curvature.** How far the true churn at the
+middle amounts departs from the straight line through the two ends (CHF 50 and the
+maximum), against the noise at the middle level (about 9,000 policies, 25% at CHF 50 and
+25% in between):
+
+| Truth | Churn at CHF 50 → at the maximum | Middle departs from the line by | Noise (se) | Expected z with a perfect model |
+|---|---|---|---|---|
+| Realistic slope, concave | 11.9% → 12.3% | +0.02 points | 0.34 points | +0.1 |
+| Realistic slope, convex | 11.5% → 12.8% | −0.12 points | 0.33 points | −0.4 |
+| Slope ×10, concave | 19.6% → 25.7% | +0.20 points | 0.41 points | +0.5 |
+| Slope ×10, convex | 14.0% → 32.8% | −1.91 points | 0.39 points | −4.9 |
+
+- **At realistic slopes, the whole curve between CHF 50 and the maximum rises by only
+  0.4–1.3 points of churn**, so a bend in it can only be a fraction of that, far below
+  the noise. Detecting the convex case would need about 25 times as many policies in
+  the middle group. The fitted models agree: the middle level's z-score is about the
+  same for concave, straight and convex truths (calibrated GBM 1.5–1.8, GLM 0.3–0.7).
+- **For the same reason it does not matter for decisions**: a bend of at most about 0.1
+  points leaves a straight line just as good inside the tested range.
+- **With a steep slope the check works** for a convex truth (z ≈ −5 to −6, tested in
+  `tests/test_evaluate_design.py`). A concave truth stays hard to detect, because it
+  rises steeply right after zero and the jump γ absorbs most of that.
 - **False alarms with the GBM**, even when the truth is straight: z ≈ +2.8 at CHF 50
   (calibrated GBM) and −4.6 at the maximum (raw GBM). The per-level residuals mix
   curvature with the model's own level errors. A contrast of the middle against the
