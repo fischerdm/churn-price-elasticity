@@ -54,6 +54,27 @@ Run all models across all scenarios (results go to `results/`):
 uv run python scripts/run_scenarios.py --reps 2
 ```
 
+## A jump for receiving an increase
+
+With multi-year contracts and tacit renewal, a customer whose premium stays the same
+rarely acts: the contract runs on or renews without any action. An increase notice
+changes this. It draws attention to the price, typically gives a right to cancel, and
+invites a comparison with other offers. So receiving a notice at all can matter more
+than its size, and churn jumps at the smallest increase. The three α/β learners
+model this with `jump=True`:
+
+$$
+\text{logit}\ p = \alpha(X) + \gamma(X)\cdot\mathbb{1}[\Delta P > 0] + \beta(X)\cdot\Delta P,
+\qquad \gamma \ge 0,\ \beta > 0
+$$
+
+The curves stay non-decreasing in ΔP for every policy, and `predict_components(X)`
+returns α, γ and β. Telling γ from β needs variation in the amounts: when the amounts
+are small and the slope is flat, the total effect inside the tested range is estimated
+well, but the split between γ and β, and any extrapolation beyond the tested amounts,
+is not. How to design an increase campaign that learns these parameters, and what it
+costs: [results/test_design/README.md](results/test_design/README.md).
+
 ## A/B price tests
 
 `simulate(..., test_share=0.075)` puts a share of policies into a randomized price test
