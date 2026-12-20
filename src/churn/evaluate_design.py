@@ -32,6 +32,11 @@ needs from it:
   real data; it is only valid where selection within a bin is random. For a
   model calibrated with the same comparison (``EffectCalibrated``) the ratio
   is 1 by construction and checks nothing
+- three-level designs only (spread="levels"): ``level_check``, observed
+  minus predicted churn per level (CHF 50, in between, maximum) in standard
+  errors, a check of the straight line in dP; and ``reduction_cost``, the
+  cost of the reductions against everyone at the maximum, true and estimated
+  with the fitted model
 
 Reference amounts and bins come from the default randomized design applied to
 the test portfolio, so every design is scored on the same task.

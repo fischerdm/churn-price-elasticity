@@ -128,6 +128,9 @@ the policy's cap.
 - **Coverage profile:** how low coverage goes in the contributing bins (for example
   5%, 20%, 50%). This is the main cost lever.
 - **Amount spread:** none (μ_b only), a narrow band, or the full allowed range.
+- **Three levels** (an alternative tested later): the bin sets a maximum in % of the
+  premium, and a random share of the increases is reduced to CHF 50 or to an amount in
+  between. See 'Results of the three-level design'.
 - **Portfolio size** *(assumed)*: about 20,000 (the size of `eudirectlapse`), 100,000 and
   500,000 policies.
 
@@ -150,6 +153,8 @@ $$
 - Levels *(assumed)*: base churn of about 8–10%, a letter raises churn by a few points,
   and the slope is small. The sensitivity sweep varies the jump, the slope and the
   spread of γ and β between policies (`TruthConfig.spread`).
+- **Curvature in ΔP** (`TruthConfig.dp_power`): concave or convex instead of a straight
+  line, to test whether a design can detect it.
 
 ## Data
 
@@ -219,6 +224,9 @@ Company data cannot be used. Two sources:
    the model's predicted churn increase for the selected policies with the observed
    difference between selected and non-selected policies, also pooled over bins with its
    standard error. It is undefined for a deterministic rule.
+6. **Three-level designs only:** a linearity check (observed minus predicted churn per
+   level, in standard errors) and the cost of the reductions against everyone at the
+   maximum, true and estimated with the fitted model.
 
 Implemented in `churn.evaluate_design`; run with `scripts/run_design_study.py`.
 

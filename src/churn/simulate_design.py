@@ -8,6 +8,9 @@ contract contributes). Increases are driven by leakage: policies fall into
 leakage bins, and per bin a coverage curve gives the probability of an
 increase and an amount curve its target in CHF. Within a bin, who gets an
 increase and how much are random (unless the design is deterministic).
+Three-level designs (spread="levels") instead set a maximum in % of the
+premium per bin and reduce a random share of the increases to CHF 50 or to
+an amount in between.
 
 Increase rules, in CHF: I in {0} u [50, min(0.2 * AP, 200)], no decreases.
 A policy whose cap is below 50 (AP < 250) never gets an increase.
@@ -20,7 +23,9 @@ with gamma >= 0 the jump from receiving a letter at all and beta > 0 the
 slope. dP is the increase as a share of the policy's own premium
 (response="pct", dP = I / AP) or in CHF (response="chf", dP = I / AP_REF).
 AP_REF = 1,100 CHF, the average premium, so both variants have about the same
-average effect. Which variant holds in reality is unknown.
+average effect. Which variant holds in reality is unknown. With dp_power != 1
+the response is curved in dP (concave < 1, convex > 1), to test whether a
+design can detect it.
 
 Portfolios are fully synthetic or built from ``eudirectlapse`` (real policies,
 premiums rescaled to Swiss levels). The truth and the design are always

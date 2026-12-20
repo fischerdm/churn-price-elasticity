@@ -359,7 +359,9 @@ once it has been used for the correction, an independent check needs fresh data.
 Main findings from the study: the average effect is learned well (with calibration for
 the GBM); who reacts more is learned by the GBM from about 100,000 policies; the split
 between jump and slope, and any extrapolation beyond the tested amounts, is not
-reliable when amounts are small and the slope is flat.
+reliable when amounts are small and the slope is flat. For the amounts, a target in CHF
+with a small random band is enough: the same amount is a different percentage for each
+premium, which gives the variation β is learned from at almost no cost.
 
 ## Baselines
 
