@@ -5,6 +5,10 @@
     uv run python scripts/run_design_study.py --portfolio eudirectlapse --n 100000 --models glm gbm
     uv run python scripts/run_design_study.py --shapes smooth interacting --responses pct chf --compare-response
     uv run python scripts/run_design_study.py --designs randomized --sizes 20000 100000 500000   # portfolio size
+    uv run python scripts/run_design_study.py --designs randomized --gamma-scales 0.5 2 --spreads 0 2   # sensitivity
+
+The sensitivity options vary one truth level at a time around the default
+(1.0): each value given yields one truth, plus the default itself.
 
 Each model is fitted in its own worker process (PyTorch and LightGBM must not
 share a process, see churn.isolation).
@@ -60,11 +64,18 @@ def main() -> None:
     ap.add_argument("--model-response", default="pct", choices=list(RESPONSES), help="dP used by the models")
     ap.add_argument("--compare-response", action="store_true", help="also fit on the other dP and compare")
     ap.add_argument("--hidden", type=float, default=0.0, help="effect of a churn driver missing from X")
+    ap.add_argument("--gamma-scales", nargs="*", type=float, default=[], help="jump size relative to the default")
+    ap.add_argument("--beta-scales", nargs="*", type=float, default=[], help="slope relative to the default")
+    ap.add_argument("--spreads", nargs="*", type=float, default=[],
+                    help="spread of elasticities between policies (0: constant, 1: default)")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--out", type=Path, default=ROOT / "results" / "test_design")
     args = ap.parse_args()
 
-    truths = [TruthConfig(shape=s, response=r, hidden=args.hidden) for s in args.shapes for r in args.responses]
+    levels = [{}] + [{k: v} for k, vals in [("gamma_scale", args.gamma_scales), ("beta_scale", args.beta_scales),
+                                             ("spread", args.spreads)] for v in vals if v != 1.0]
+    truths = [TruthConfig(shape=s, response=r, hidden=args.hidden, **lv)
+              for s in args.shapes for r in args.responses for lv in levels]
     sizes = args.sizes or [args.n]
     results = pd.concat([
         run_design_sweep({m: MODELS[m] for m in args.models}, args.designs, truths, portfolio=args.portfolio,

@@ -57,6 +57,7 @@ uv run python scripts/run_scenarios.py --reps 2    # scenario sweep → results/
 uv run python scripts/run_scenarios.py --scenarios baseline tariff_steps --models alpha_beta_net --no-dml
 uv run python scripts/run_scenarios.py --test-share 0.075 --models glm_softplus glm_softplus_ab   # with an A/B test
 uv run python scripts/run_design_study.py --designs randomized deterministic r_inf --reps 2   # test-design study
+uv run python scripts/run_design_study.py --designs randomized --gamma-scales 0.5 2 --spreads 0 2   # sensitivity to the truth levels
 ```
 
 Intel macOS pins torch 2.2.2 and numpy<2 (see pyproject.toml); don't bump these.

@@ -33,6 +33,7 @@ are assumptions; see the study plan.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields, replace
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -160,6 +161,7 @@ class TruthConfig:
     gamma_scale: float = 1.0
     beta_scale: float = 1.0
     alpha_shift: float = 0.0  # shifts the base churn rate (log-odds)
+    spread: float = 1.0  # spread of gamma and beta between policies (0: constant, 1: as defined, 2: wider)
     hidden: float = 0.0  # effect of the hidden driver U on alpha (0: none)
 
     def __post_init__(self):
@@ -187,29 +189,54 @@ def true_alpha(d: pd.DataFrame, cfg: TruthConfig) -> np.ndarray:
 def true_gamma(d: pd.DataFrame, cfg: TruthConfig) -> np.ndarray:
     """Jump in log-odds from receiving a letter; about 0.3 on average (churn
     rises by roughly 3 points)."""
-    age, ten, comp, claim = d["age"], d["tenure"], d["comp"], d["claim"]
-    if cfg.shape == "smooth":
-        g = 0.10 + 0.30 * expit((35 - age) / 7) + 0.20 * np.exp(-ten / 3) + 1.0 * np.maximum(comp, 0) - 0.08 * claim
-    elif cfg.shape == "interacting":
-        young = expit((32 - age) / 3)
-        g = 0.08 + 0.60 * young * (comp > 0) + 0.40 * (1 - young) * np.exp(-ten / 2)
-    else:  # u_shaped: young drivers and retirees, and years 2-4, react most
-        g = 0.08 + 0.25 * np.minimum(((age - 48) / 16) ** 2, 1.5) + 0.20 * np.exp(-(((ten - 3) / 1.5) ** 2))
-    return cfg.gamma_scale * g.to_numpy(np.float64)
+    return cfg.gamma_scale * _spread(_gamma_shape(d, cfg.shape), "gamma", cfg)
 
 
 def true_beta(d: pd.DataFrame, cfg: TruthConfig) -> np.ndarray:
     """Slope in log-odds per unit dP; about 1 on average (very inelastic: +10%
     adds about 0.1 to the log-odds, beyond the jump)."""
+    return cfg.beta_scale * _spread(_beta_shape(d, cfg.shape), "beta", cfg)
+
+
+def _gamma_shape(d: pd.DataFrame, shape: str) -> np.ndarray:
     age, ten, comp, claim = d["age"], d["tenure"], d["comp"], d["claim"]
-    if cfg.shape == "smooth":
+    if shape == "smooth":
+        g = 0.10 + 0.30 * expit((35 - age) / 7) + 0.20 * np.exp(-ten / 3) + 1.0 * np.maximum(comp, 0) - 0.08 * claim
+    elif shape == "interacting":
+        young = expit((32 - age) / 3)
+        g = 0.08 + 0.60 * young * (comp > 0) + 0.40 * (1 - young) * np.exp(-ten / 2)
+    else:  # u_shaped: young drivers and retirees, and years 2-4, react most
+        g = 0.08 + 0.25 * np.minimum(((age - 48) / 16) ** 2, 1.5) + 0.20 * np.exp(-(((ten - 3) / 1.5) ** 2))
+    return g.to_numpy(np.float64)
+
+
+def _beta_shape(d: pd.DataFrame, shape: str) -> np.ndarray:
+    age, ten, comp, claim = d["age"], d["tenure"], d["comp"], d["claim"]
+    if shape == "smooth":
         b = 0.40 + 0.80 * expit((35 - age) / 7) + 0.40 * np.exp(-ten / 3) + 2.0 * np.maximum(comp, 0) - 0.20 * claim
-    elif cfg.shape == "interacting":
+    elif shape == "interacting":
         young = expit((32 - age) / 3)
         b = 0.40 + 1.60 * young * (comp > 0) + 1.00 * (1 - young) * np.exp(-ten / 2)
     else:
         b = 0.30 + 0.80 * np.minimum(((age - 48) / 16) ** 2, 1.5) + 0.60 * np.exp(-(((ten - 3) / 1.5) ** 2))
-    return cfg.beta_scale * b.to_numpy(np.float64)
+    return b.to_numpy(np.float64)
+
+
+def _spread(v: np.ndarray, which: str, cfg: TruthConfig) -> np.ndarray:
+    """Widen or narrow the differences between policies on the log scale,
+    v -> k * v**spread, so values stay positive. k keeps the mean on a fixed
+    synthetic reference portfolio unchanged; the transform is a fixed function
+    of the drivers, the same for every portfolio it is applied to."""
+    if cfg.spread == 1.0:
+        return v
+    return _spread_factor(which, cfg.shape, cfg.spread) * v**cfg.spread
+
+
+@lru_cache(maxsize=None)
+def _spread_factor(which: str, shape: str, spread: float) -> float:
+    d = synthetic_portfolio(200_000, seed=987_654).drivers
+    v = (_gamma_shape if which == "gamma" else _beta_shape)(d, shape)
+    return float(v.mean() / (v**spread).mean())
 
 
 # --------------------------------------------------------------------------- design

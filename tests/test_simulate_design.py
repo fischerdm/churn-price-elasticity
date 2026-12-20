@@ -97,6 +97,19 @@ def test_pct_and_chf_responses():
     np.testing.assert_allclose(chf.dP("chf"), chf.amount / AP_REF)
 
 
+def test_spread_of_elasticities():
+    pf = synthetic_portfolio(20_000, seed=6)
+    base = simulate_design(pf, seed=6)
+    flat = simulate_design(pf, seed=6, spread=0.0)
+    wide = simulate_design(pf, seed=6, spread=2.0)
+    # Same mean (normalized on a reference portfolio), spread scaled, values stay positive.
+    for v in ["gamma", "beta"]:
+        b, f, w = (getattr(d, v) for d in (base, flat, wide))
+        assert f.mean() == pytest.approx(b.mean(), rel=0.03) and w.mean() == pytest.approx(b.mean(), rel=0.03)
+        assert f.std() < 1e-9 and 1.6 * b.std() < w.std() and (w > 0).all()
+        assert np.corrcoef(b, w)[0, 1] > 0.9  # same ranking of policies
+
+
 def test_true_gain_counterfactual(data):
     g0 = data.true_gain(0.0)
     assert (g0 == 0).all()  # no increase, no gain by definition

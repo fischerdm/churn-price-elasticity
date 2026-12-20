@@ -1,7 +1,7 @@
 # Study: a randomized increase design for learning the churn response
 
-**Status: core and portfolio-size sweeps done.** See the results sections below. The
-sensitivity sweep on the assumed levels is still to come. Values
+**Status: core, portfolio-size and sensitivity sweeps done.** See the results sections
+below. Values
 marked *(assumed)* are placeholders until real portfolio figures are available.
 
 ## Question
@@ -89,7 +89,8 @@ $$
 - **Robustness check:** a churn driver missing from X. Because assignment is random within
   bins, it should not bias the estimates, only make them noisier.
 - Levels *(assumed)*: base churn of about 8–10%, a letter raises churn by a few points,
-  and the slope is small.
+  and the slope is small. The sensitivity sweep varies the jump, the slope and the
+  spread of γ and β between policies (`TruthConfig.spread`).
 
 ## Data
 
@@ -461,9 +462,130 @@ The GLM stays at about 0.25–0.65 for γ and 0–0.55 for β at every size.
   0.8) and clearly beats the GLM on all truths.
 - Fit times stay small: at 500k about 12–25 s (GLM) and 15–20 s (GBM).
 
+## Results of the sensitivity sweep
+
+**Setup.** The assumed levels of the truth are varied one at a time around the default:
+
+- the jump γ ×0.5 and ×2
+- the slope β ×0.5, ×2 and ×4
+- the spread of γ and β between policies (`spread`): 0 (every policy has the same
+  elasticity), 0.5, 2
+
+`spread` acts on the log scale (v → k·v^spread), so values stay positive and policies
+keep their order; k keeps the mean fixed on a synthetic reference portfolio. On
+`eudirectlapse` the true means drift by up to 6%, and they are recorded per row
+(`true_gamma_mean`, `true_beta_mean`).
+
+Randomized design, reaction to %, 100,000 policies, 3 shapes, glm / gbm / gbm_cal,
+3 seeds, scored on 20,000. Files: `sensitivity/synthetic/` and
+`sensitivity/eudirectlapse/`. To reproduce:
+
+```bash
+for pf in synthetic eudirectlapse; do
+  uv run python scripts/run_design_study.py --portfolio $pf --designs randomized --n 100000 \
+      --shapes smooth interacting u_shaped --responses pct --models glm gbm gbm_cal \
+      --gamma-scales 0.5 2 --beta-scales 0.5 2 4 --spreads 0 0.5 2 --reps 3 \
+      --out results/test_design/sensitivity/$pf
+done
+```
+
+### 1. What individual elasticities are worth, and which learner captures it
+
+CHF per policy at a 50% quota, mean over the 3 shapes. 'Value' is the gain lost by the
+truth itself with averaged γ and β (the most individual elasticities can add); the other
+columns are the gain lost by each learner (lower is better).
+
+| Truth | Synthetic: value | GLM | GBM cal. | `eudirectlapse`: value | GLM | GBM cal. |
+|---|---|---|---|---|---|---|
+| default | 0.22 | 0.13 | 0.13 | 0.24 | 0.25 | **0.16** |
+| jump ×0.5 | 0.08 | **0.08** | 0.11 | 0.10 | 0.27 | **0.13** |
+| jump ×2 | 0.67 | 0.27 | **0.14** | 0.72 | 0.36 | **0.20** |
+| slope ×0.5 | 0.18 | 0.12 | 0.13 | 0.20 | 0.27 | **0.16** |
+| slope ×2 | 0.31 | 0.15 | 0.13 | 0.34 | 0.27 | **0.16** |
+| slope ×4 | 0.55 | 0.20 | **0.13** | 0.62 | 0.27 | **0.16** |
+| spread 0 | 0.00 | 0.10 | 0.11 | 0.00 | 0.28 | **0.11** |
+| spread 0.5 | 0.07 | 0.10 | 0.11 | 0.08 | 0.26 | **0.14** |
+| spread 2 | 0.49 | 0.19 | **0.14** | 0.58 | 0.28 | **0.19** |
+
+Bold: clearly better (noise between seeds about 0.01–0.04, up to 0.14 for the GLM on
+`eudirectlapse`). The raw GBM is within 0.02 of the calibrated one.
+
+- **The value of individual elasticities depends mostly on the jump and on the spread,
+  hardly on the slope.**
+  - Doubling the jump triples the value (0.22 → 0.67 on synthetic data).
+  - Doubling the spread more than doubles it (→ 0.49).
+  - Halving the slope barely changes it (0.22 → 0.18); only a slope 4× larger matters
+    (→ 0.55).
+  - With amounts of at most CHF 200, who reacts to the letter at all matters more than
+    who reacts to its size.
+  - **For a real portfolio, the spread of the jump between segments is the number to
+    pin down first.** Today's default (value about CHF 0.2 per policy) is an assumption.
+- **The GBM's loss stays about constant** (0.11–0.14 on synthetic data, 0.11–0.20 on
+  `eudirectlapse`) while the value grows. So it captures most of the value when the
+  value is large: at jump ×2, 0.14 lost out of 0.67.
+- **The GLM loses more as the effects grow**, because its linear form misses more of
+  the shape. On synthetic data it is better only when there is little to learn (jump
+  ×0.5, spread ≤ 0.5). On `eudirectlapse` it is worse at every level.
+- **When elasticities barely differ, the individual estimates do harm.**
+  - At spread 0, the regret (against the same model with averaged γ and β) is about 1
+    or above: 0.95–1.6 for the GBM, and up to 4 for the GLM on `eudirectlapse`. The
+    learners invent differences that are not there, and these cost as much as or more
+    than what they could add.
+  - At spread 0.5, the GBM's regret is still 0.7–1.0, so its individual estimates add
+    almost nothing.
+  - In practice, before using individual elasticities, compare them on a holdout
+    against the same model with averaged γ and β (see Next).
+
+### 2. Level of the effect
+
+Predicted / true average churn increase, mean over shapes:
+
+| Truth | Synthetic: GBM | GBM cal. | GLM | `eudirectlapse`: GBM | GBM cal. | GLM |
+|---|---|---|---|---|---|---|
+| default | 1.26 | 1.00 | 0.97 | 1.21 | 1.00 | 1.01 |
+| jump ×0.5 | 1.45 | 0.98 | 1.01 | 1.35 | 0.99 | 1.00 |
+| jump ×2 | 1.13 | 1.00 | 0.94 | 1.12 | 1.01 | 1.00 |
+| slope ×0.5 | 1.30 | 1.00 | 0.97 | 1.23 | 1.00 | 1.00 |
+| slope ×4 | 1.12 | 1.00 | 0.97 | 1.11 | 1.01 | 1.02 |
+| spread 0 | 1.22 | 0.98 | 0.99 | 1.19 | 1.00 | 0.99 |
+| spread 2 | 1.25 | 1.00 | 1.01 | 1.24 | 1.01 | 1.03 |
+
+- **The GBM's overestimate is largest when the effect is small**: +35–45% at half the
+  jump, +11–13% at twice the jump or four times the slope. This fits early stopping:
+  α overfits before the small γ and β have converged.
+- **The calibration holds at every level**: 0.97–1.02, with c between 0.69 and 0.95 and
+  a standard error of 0.015–0.07 (largest for the smallest effects). The design check
+  tracks the raw GBM's error at every level.
+- The GLM's level is within 0.06 on average at every level.
+
+### 3. Splitting jump and slope
+
+The calibrated GBM's mean γ and β against the truth (mean over shapes):
+
+- **At the default and with more spread, the split is about right** (γ and β within
+  about 0.1).
+- **The split leans toward the default proportions.** A small true slope is
+  overestimated (β ×1.3–1.6 at slope ×0.5), a large one underestimated (β ×0.8 at slope
+  ×2 or ×4, with γ ×1.1–1.3). The same happens for the jump. The total effect is right,
+  so this matters only when extrapolating beyond the tested amounts.
+
+### 4. Segments and cost
+
+- **One calibration factor still does not fix the segments**, and the direction depends
+  on the portfolio. For claimants the calibrated GBM is 1.06–1.36 on synthetic data and
+  0.47–1.23 on `eudirectlapse` (mostly too low). The GLM is closer on synthetic data
+  (0.92–1.15), not on `eudirectlapse` (0.71–1.45).
+- **Randomizing costs more when customers react more**: CHF 0.04–0.27 per policy on
+  synthetic data and 0.56–1.23 on `eudirectlapse` (0.09 and 0.78 at the default).
+  On synthetic data, the yearly value of individual elasticities exceeds this cost at
+  every level except spread ≤ 0.5. On `eudirectlapse` (spread ≥ 1) the cost is 1.6–6 times one year's
+  value, so it pays back only over several years. The randomization also buys the level
+  calibration and the design check, which this comparison leaves out.
+
 ### Next
 
-- **Sensitivity to the assumed levels:** jump size, slope, and spread of elasticities.
+- **Holdout check for individual elasticities:** compare the model with the same model
+  using averaged γ and β, so a team can tell whether the estimated differences are real.
 - **Tune the network's shrinkage** before drawing conclusions about it.
 - Possibly **calibration per segment** (shrunk toward one c), to fix the GBM's
   remaining segment biases.

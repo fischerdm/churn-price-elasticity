@@ -256,6 +256,10 @@ def _portfolio(source: str, n: int | None, seed: int) -> Portfolio:
     raise ValueError(f"unknown portfolio {source!r}")
 
 
+# Truth levels varied in the sensitivity sweep (TruthConfig fields).
+SENSITIVITY = ("gamma_scale", "beta_scale", "spread")
+
+
 def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterable[str | DesignConfig] = ("randomized",),
                      truths: Iterable[TruthConfig] | None = None, *, portfolio: str = "synthetic",
                      n: int | None = 100_000, n_test: int = 20_000, reps: int = 2, seed: int = 0,
@@ -282,7 +286,9 @@ def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterab
                 for design in designs:
                     train = simulate_design(pf, design, truth, seed=seed + rep)
                     shared = {"portfolio": portfolio, "n": len(train), "shape": truth.shape,
-                              "response_true": truth.response, "design": design.name, "rep": rep,
+                              "response_true": truth.response, **{k: getattr(truth, k) for k in SENSITIVITY},
+                              "true_gamma_mean": float(train.gamma.mean()),
+                              "true_beta_mean": float(train.beta.mean()), "design": design.name, "rep": rep,
                               "churn_rate": float(train.y.mean()), **design_cost(pf, design, truth, seed + rep)}
                     for name, factory in models.items():
                         args = (factory, train, test, response, compare_response)
@@ -290,7 +296,9 @@ def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterab
                         rows.append({**shared, "model": name, **res})
                         if verbose:
                             r = rows[-1]
-                            print(f"{truth.shape:11s} {truth.response} rep {rep} {design.name:14s} {name:10s} "
+                            levels = "".join(f" {k}={getattr(truth, k):g}" for k in SENSITIVITY
+                                             if getattr(truth, k) != 1.0)
+                            print(f"{truth.shape:11s} {truth.response}{levels} rep {rep} {design.name:14s} {name:10s} "
                                   f"gamma {r['gamma_ratio_all']:.2f}  effect {r['effect_ratio_all']:.2f}  "
                                   f"regret50 {r['regret_q50']:.2f}  ({r['fit_seconds']:.0f}s)", flush=True)
     finally:
@@ -301,10 +309,9 @@ def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterab
 
 def summarize_design_sweep(results: pd.DataFrame, cols: Iterable[str] | None = None) -> pd.DataFrame:
     """Mean over repetitions per (shape, response, design, model), and per
-    training size when the results hold several."""
-    keys = ["shape", "response_true", "design", "model"]
-    if results["n"].nunique() > 1:
-        keys.insert(3, "n")
+    training size and truth level (``SENSITIVITY``) when the results hold several."""
+    varying = [k for k in [*SENSITIVITY, "n"] if k in results and results[k].nunique() > 1]
+    keys = ["shape", "response_true", *varying, "design", "model"]
     cols = [c for c in (cols or ["cost_per_policy", "gamma_ratio_all", "beta_ratio_all", "effect_ratio_all",
                                  "effect_ratio_loss_making", "effect_ratio_cap_200", "regret_q25", "regret_q50",
                                  "regret_q75", "gain_lost_q50", "elasticity_value_q50", "precision_q25", "precision_q50", "spearman_within_bins",
