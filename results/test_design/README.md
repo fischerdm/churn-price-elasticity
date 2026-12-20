@@ -1,8 +1,57 @@
 # Study: a randomized increase design for learning the churn response
 
-**Status: core, portfolio-size and sensitivity sweeps done.** See the results sections
-below. Values
-marked *(assumed)* are placeholders until real portfolio figures are available.
+**Status: core, portfolio-size and sensitivity sweeps done.** Values marked *(assumed)*
+are placeholders until real portfolio figures are available.
+
+## Summary
+
+**What the study does.** We cannot use company data, so we simulate portfolios where we
+set the true churn behaviour ourselves: per policy a base churn, a jump for receiving a
+letter at all, and a slope for the size of the increase. We apply the t = 0 design
+(increases driven by leakage, randomized within leakage bins), simulate who churns, fit
+the models as a pricing team would, and compare the estimates with the truth.
+
+**Three things are estimated, and they differ a lot in difficulty:**
+
+| What | Question it answers | Result |
+|---|---|---|
+| **1. The average effect** | How much does churn rise overall with this letter programme? | **Works.** The GLM is within a few %. The GBM overestimates by 10–45%, but the calibration from the randomized bins brings it to within about ± 5% from 100,000 policies. The design check flags the error on the training data alone. |
+| **2. Who reacts more than others** | Which policies should get the letter? | **Works with the GBM from about 100,000 policies**: it captures most of what individual elasticities are worth. The GLM does worse, clearly so on real features (`eudirectlapse`). |
+| **3. Jump vs. slope** | How much churn comes from the letter itself, how much from each extra CHF? | **Does not work reliably**, for any model. With increases of CHF 50–200 and a flat slope, the data barely tells the two apart. The errors cancel inside the tested range, so the total there is right; predictions for larger increases than tested are not reliable. |
+
+**What it means in practice:**
+
+- **Randomizing is what makes point 1 possible.** Without randomized bins the GBM's
+  overestimate can be neither detected nor corrected. The ranking (point 2) works about as
+  well under a deterministic leakage rule. Randomizing costs about CHF 0.1–0.8 per policy.
+- **Individual elasticities are worth estimating only if customers really differ.** How
+  much they differ is an assumption here. If they barely differ, the models invent
+  differences and do slightly worse than one average elasticity, so check this on a
+  holdout before using them.
+- **The data cannot be extrapolated beyond the tested amounts.** The test only shows
+  increases of CHF 50–200 (at most 20%), and between them the slope adds only about one
+  point of churn. So the slope, and with it any prediction for, say, a 30% increase, is
+  mostly an assumption, not a result: at 100,000–500,000 policies the mean slope is off
+  by a factor of about 0.8–1.6, at 20,000 by 0.4–0.65. This comes from the low
+  elasticity, not from the model; only a wider range of tested amounts or many more
+  policies would help. Monotonicity still gives a floor: churn at 30% is at least the
+  well-estimated churn at 20%.
+- **For the decisions the rules allow, this matters little.** Increases are capped at
+  20% / CHF 200, so nothing beyond the tested range has to be predicted. Inside it, the
+  cap is the most profitable increase for 98–100% of policies anywhere between the
+  assumed elasticity and four times it, so 'go to the max' at t = 1 does not depend on
+  an exact slope.
+- **Realistic range of elasticities:** the assumed level (×1) is realistic for a book
+  where reactive jokers (retention offers after a cancellation request) mitigate
+  churn; more than about ×2–3 is not. The sensitivity sweep covers ×0.5 to ×4, and the
+  conclusions hold across it. Because the jokers are already in the observed churn, the
+  estimated elasticities hold only as long as the joker practice stays the same.
+- **Size of the test:** below about 50,000 policies only the average effect is usable;
+  from about 100,000 also the ranking; from about 250,000 the GBM recovers individual
+  patterns well.
+
+The details follow below: 'Results of the core sweep', 'Results of the
+portfolio-size sweep' and 'Results of the sensitivity sweep'.
 
 ## Question
 
@@ -596,6 +645,8 @@ The calibrated GBM's mean γ and β against the truth (mean over shapes):
 - Unit of randomization: customer or policy, if customers hold several policies.
 - Churn definition: no renewal at the due date, or a cancellation within a window after
   the letter.
+- Reactive jokers: the observed churn is net of retention offers. A change in the
+  joker practice changes the elasticities, so they would have to be re-learned.
 - Portfolio size of a real test (see 'Results of the portfolio-size sweep' for what
   each size allows).
 
