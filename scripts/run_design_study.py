@@ -4,6 +4,7 @@
     uv run python scripts/run_design_study.py --designs randomized deterministic r_inf --reps 3
     uv run python scripts/run_design_study.py --portfolio eudirectlapse --n 100000 --models glm gbm
     uv run python scripts/run_design_study.py --shapes smooth interacting --responses pct chf --compare-response
+    uv run python scripts/run_design_study.py --designs randomized --sizes 20000 100000 500000   # portfolio size
 
 Each model is fitted in its own worker process (PyTorch and LightGBM must not
 share a process, see churn.isolation).
@@ -49,6 +50,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--portfolio", default="synthetic", choices=["synthetic", "eudirectlapse"])
     ap.add_argument("--n", type=int, default=100_000, help="policies per training portfolio")
+    ap.add_argument("--sizes", nargs="*", type=int, help="several training sizes (overrides --n)")
     ap.add_argument("--n-test", type=int, default=20_000)
     ap.add_argument("--designs", nargs="*", default=list(DESIGNS), choices=list(DESIGNS))
     ap.add_argument("--models", nargs="*", default=list(MODELS), choices=list(MODELS))
@@ -63,14 +65,18 @@ def main() -> None:
     args = ap.parse_args()
 
     truths = [TruthConfig(shape=s, response=r, hidden=args.hidden) for s in args.shapes for r in args.responses]
-    results = run_design_sweep({m: MODELS[m] for m in args.models}, args.designs, truths, portfolio=args.portfolio,
-                               n=args.n, n_test=args.n_test, reps=args.reps, response=args.model_response,
-                               compare_response=args.compare_response)
+    sizes = args.sizes or [args.n]
+    results = pd.concat([
+        run_design_sweep({m: MODELS[m] for m in args.models}, args.designs, truths, portfolio=args.portfolio,
+                         n=n, n_test=args.n_test, reps=args.reps, response=args.model_response,
+                         compare_response=args.compare_response)
+        for n in sizes], ignore_index=True)
     args.out.mkdir(parents=True, exist_ok=True)
     results.to_csv(args.out / "design_sweep.csv", index=False)
     md = to_markdown(summarize_design_sweep(results))
     (args.out / "design_sweep.md").write_text(
-        f"# Test-design sweep\n\nPortfolio: {args.portfolio}, {args.n:,} policies per training portfolio. "
+        f"# Test-design sweep\n\nPortfolio: {args.portfolio}, "
+        f"{', '.join(f'{n:,}' for n in sizes)} policies per training portfolio. "
         f"Models: {', '.join(args.models)} (with the jump term, dP = {args.model_response}). "
         f"Means over {args.reps} repetitions. See `churn.evaluate_design` for the metric definitions.\n\n"
         + md + "\n"

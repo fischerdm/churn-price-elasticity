@@ -300,8 +300,11 @@ def run_design_sweep(models: Mapping[str, Callable[[], object]], designs: Iterab
 
 
 def summarize_design_sweep(results: pd.DataFrame, cols: Iterable[str] | None = None) -> pd.DataFrame:
-    """Mean over repetitions per (shape, response, design, model)."""
+    """Mean over repetitions per (shape, response, design, model), and per
+    training size when the results hold several."""
     keys = ["shape", "response_true", "design", "model"]
+    if results["n"].nunique() > 1:
+        keys.insert(3, "n")
     cols = [c for c in (cols or ["cost_per_policy", "gamma_ratio_all", "beta_ratio_all", "effect_ratio_all",
                                  "effect_ratio_loss_making", "effect_ratio_cap_200", "regret_q25", "regret_q50",
                                  "regret_q75", "gain_lost_q50", "elasticity_value_q50", "precision_q25", "precision_q50", "spearman_within_bins",

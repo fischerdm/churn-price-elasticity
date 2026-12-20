@@ -1,7 +1,7 @@
 # Study: a randomized increase design for learning the churn response
 
-**Status: core sweep done (step 4 in part).** See 'Results of the core sweep' below. The
-follow-up sweeps on portfolio size and on the assumed levels are still to come. Values
+**Status: core and portfolio-size sweeps done.** See the results sections below. The
+sensitivity sweep on the assumed levels is still to come. Values
 marked *(assumed)* are placeholders until real portfolio figures are available.
 
 ## Question
@@ -354,9 +354,115 @@ and on CHF are around 1e-5, and the right variant is picked about as often as by
 even with amounts spread over the whole range. The learners perform about the same under
 both truths, so getting this wrong costs little here.
 
+## Results of the portfolio-size sweep
+
+**Setup.** Randomized design, reaction to %, 3 shapes, models glm, gbm and gbm_cal,
+training portfolios of 20,000 / 50,000 / 100,000 / 250,000 / 500,000 policies, 3 seeds,
+scored on an independent portfolio of 20,000. Files: `size/synthetic/` and
+`size/eudirectlapse/`, with a column `n`. To reproduce:
+
+```bash
+for pf in synthetic eudirectlapse; do
+  uv run python scripts/run_design_study.py --portfolio $pf --designs randomized \
+      --sizes 20000 50000 100000 250000 500000 --shapes smooth interacting u_shaped \
+      --responses pct --models glm gbm gbm_cal --reps 3 --out results/test_design/size/$pf
+done
+```
+
+**Caveat.** `eudirectlapse` has 23,060 policies; larger portfolios are resampled from
+them. Above about 25,000 the features repeat, so those rows show how the learners scale
+with more outcomes on the same feature mix, not with a richer portfolio.
+
+### 1. Ranking: gain lost by portfolio size
+
+CHF per policy at a 50% quota within bins, mean of 3 seeds (GLM / GBM; the calibrated GBM
+is within 0.01 of the GBM everywhere):
+
+| Truth | 20k | 50k | 100k | 250k | 500k |
+|---|---|---|---|---|---|
+| synthetic, smooth | **0.16** / 0.25 | 0.12 / 0.13 | 0.10 / 0.09 | 0.10 / **0.07** | 0.09 / **0.06** |
+| synthetic, interacting | 0.25 / 0.26 | 0.13 / 0.16 | 0.10 / 0.12 | 0.09 / 0.09 | 0.09 / 0.08 |
+| synthetic, u-shaped | **0.28** / 0.41 | 0.20 / 0.23 | 0.19 / 0.19 | 0.18 / **0.12** | 0.17 / **0.11** |
+| `eudirectlapse`, smooth | 0.78 / **0.31** | 0.36 / **0.18** | 0.23 / **0.12** | 0.11 / **0.07** | 0.06 / 0.05 |
+| `eudirectlapse`, interacting | 0.94 / **0.40** | 0.58 / **0.24** | 0.34 / **0.19** | 0.24 / **0.14** | 0.21 / **0.12** |
+| `eudirectlapse`, u-shaped | 0.71 / **0.35** | 0.32 / **0.22** | 0.19 / 0.18 | 0.12 / 0.13 | 0.09 / 0.09 |
+
+Bold: clearly better than the other learner (more than the noise between seeds, which
+is up to 0.18 at 20k and mostly below 0.02 from 250k).
+
+- **The GBM keeps improving with size; the GLM plateaus** on synthetic data (smooth
+  about 0.09–0.10 from 100k, u-shaped 0.17–0.19), because its linear form cannot follow
+  the true shapes. On synthetic data the GLM is better at 20k, the two are level at
+  50–100k, and the GBM is better from about 250k. This matches expectation 4.
+- **On real `eudirectlapse` features the GBM is better or level at every size**, by a
+  factor of about 2 up to 100k. The GLM's many one-hot coefficients are noisy in small
+  portfolios. For a team working with real features, the GBM is the better default at
+  any size covered here.
+- For orientation: the gain lost by the truth itself with averaged γ and β is 0.06
+  (smooth), 0.16–0.31 (interacting) and 0.34–0.43 (u-shaped). Below about 50k, the
+  learners lose about as much as or more than this, so the individual elasticities they
+  estimate are worth little there.
+
+### 2. Level of the effect and the calibration factor
+
+Predicted / true average churn increase, mean over shapes:
+
+| | 20k | 50k | 100k | 250k | 500k |
+|---|---|---|---|---|---|
+| synthetic, GLM | 1.02 | 1.02 | 0.97 | 0.93 | 0.94 |
+| synthetic, GBM | 1.29 | 1.29 | 1.26 | 1.18 | 1.15 |
+| synthetic, GBM calibrated | 1.04 (± 0.14) | 1.09 (± 0.16) | 1.00 (± 0.05) | 0.97 (± 0.02) | 1.01 (± 0.03) |
+| `eudirectlapse`, GLM | 1.07 | 1.07 | 1.01 | 0.99 | 0.99 |
+| `eudirectlapse`, GBM | 1.35 | 1.31 | 1.21 | 1.18 | 1.12 |
+| `eudirectlapse`, GBM calibrated | 1.10 (± 0.07) | 1.08 (± 0.08) | 1.00 (± 0.06) | 0.99 (± 0.05) | 1.00 (± 0.02) |
+
+(± is the spread between seeds.)
+
+| Calibration factor c (GBM) | 20k | 50k | 100k | 250k | 500k |
+|---|---|---|---|---|---|
+| mean c | 0.85 | 0.86 | 0.85 | 0.86 | 0.90 |
+| standard error | 0.08 | 0.05 | 0.04 | 0.026 | 0.019 |
+
+- **The GBM's overestimate shrinks with size but does not vanish** (about +30% at 20k,
+  +12–15% at 500k). The calibration removes it from about 100k policies on; below that it
+  leaves 4–10% on average and the seeds scatter by 0.1–0.2.
+- **The standard error of c falls with the square root of the size**, as expected:
+  0.04 at 100k, 0.02 at 500k. Read it as the precision of the effect level in the
+  randomized arms.
+
+### 3. Splitting γ and β
+
+Correlation between fitted and true values across policies (GBM, mean over shapes):
+
+| | 20k | 50k | 100k | 250k | 500k |
+|---|---|---|---|---|---|
+| synthetic, γ | 0.64 | 0.75 | 0.75 | 0.80 | 0.83 |
+| synthetic, β | 0.44 | 0.62 | 0.70 | 0.75 | 0.77 |
+| `eudirectlapse`, γ | 0.59 | 0.69 | 0.74 | 0.79 | 0.82 |
+| `eudirectlapse`, β | 0.35 | 0.54 | 0.62 | 0.68 | 0.72 |
+
+The GLM stays at about 0.25–0.65 for γ and 0–0.55 for β at every size.
+
+- **Small portfolios underestimate β and put the effect into γ.** For the calibrated GBM
+  at 20k, mean β is mostly 0.4–0.65 of the truth and γ 1.14–1.23; from 100k γ is
+  0.9–1.1 and β 0.8–1.25. The total effect inside the observed amount range is less affected, but
+  extrapolating to larger increases than tested would be too flat below about 100k.
+- The GLM's mean β is 1.7–2.5 times the truth from 100k on synthetic data, with γ
+  about 0.5–0.8: a bias from its form, not from the size (see 'Early observations').
+
+### 4. Practical reading
+
+- **Under about 50,000 policies in the test:** expect the level (with calibration) and a
+  rough split between letter and amount, not individual elasticities. On real features
+  the GBM still ranks better than the GLM.
+- **From about 100,000:** level calibrated to about ± 5%, the split usable inside the tested
+  range, and individual elasticities start to add value.
+- **From about 250,000:** the GBM recovers individual patterns well (correlations about
+  0.8) and clearly beats the GLM on all truths.
+- Fit times stay small: at 500k about 12–25 s (GLM) and 15–20 s (GBM).
+
 ### Next
 
-- **Portfolio-size sweep** (20,000 / 100,000 / 500,000) on the randomized design.
 - **Sensitivity to the assumed levels:** jump size, slope, and spread of elasticities.
 - **Tune the network's shrinkage** before drawing conclusions about it.
 - Possibly **calibration per segment** (shrunk toward one c), to fix the GBM's
@@ -368,7 +474,8 @@ both truths, so getting this wrong costs little here.
 - Unit of randomization: customer or policy, if customers hold several policies.
 - Churn definition: no renewal at the due date, or a cancellation within a window after
   the letter.
-- Portfolio size.
+- Portfolio size of a real test (see 'Results of the portfolio-size sweep' for what
+  each size allows).
 
 ## Outlook (not simulated here)
 
