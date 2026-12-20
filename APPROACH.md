@@ -34,16 +34,21 @@ Softplus is preferred over `exp`: it grows only linearly, which makes training m
 into α(X) and z_β(X) can fill it in, and the guarantees (monotone curves, ΔP only as
 the multiplier of β, an interpretable β per policy) hold for all of them.
 
+We call it the **α/β structure**. With the jump for receiving an increase (see below) it
+has a third part, γ(X) = softplus(z_γ(X)) ≥ 0, and everything said here about β holds
+for γ too: the learner computes it from X only, and the guarantees are kept.
+
 ### Learners
 
 Three learners are implemented. They share `fit(X, dP, y)`, `predict_proba(X, dP)` and
-`predict_alpha_beta(X)`, and each can add the jump below (`jump=True`).
+`predict_alpha_beta(X)`. Each can add the jump below (`jump=True`); then
+`predict_components(X)` returns α, γ and β.
 
-| Learner | α(X) and z_β(X) | Fitted by | Use it when |
+| Learner | α(X), z_β(X) and, with the jump, z_γ(X) | Fitted by | Use it when |
 |---|---|---|---|
-| `SoftplusGBM` | boosted trees (LightGBM), one output each | custom log-loss objective, early stopping | **default for real tabular data** and portfolios from about 100,000 policies; β non-linear in X or with interactions |
-| `SoftplusGLM` | linear in X | L-BFGS with an L2 penalty | small portfolios, β close to linear in X, or when a transparent model is needed |
-| `AlphaBetaModel` | a neural network with a shared trunk and one head each | Adam on the log loss, weight decay | optional; flexible, but its heads need tuning |
+| `SoftplusGBM` | boosted trees (LightGBM), one output per part | custom log-loss objective, early stopping | **default for real tabular data** and portfolios from about 100,000 policies; γ and β non-linear in X or with interactions |
+| `SoftplusGLM` | linear in X | L-BFGS with an L2 penalty | small portfolios, γ and β close to linear in X, or when a transparent model is needed |
+| `AlphaBetaModel` | a neural network with a shared trunk and one head per part | Adam on the log loss, weight decay | optional; flexible, but its heads need tuning |
 
 What the results say ([results/](results/)):
 
@@ -61,13 +66,15 @@ What the results say ([results/](results/)):
 
 **GBM.** LightGBM with two outputs per policy (three with the jump) and a custom
 objective: the trees split only on X, and ΔP enters only through the gradients of the
-β output. Gradients and Gauss-Newton Hessians are in `models/gbm_softplus.py`.
+β output (and, with the jump, of the γ output through 1[ΔP > 0]). Gradients and
+Gauss-Newton Hessians are in `models/gbm_softplus.py`.
 
-**GLM.** α(X) = a₀ + X·a and β(X) = softplus(b₀ + X·b), on standardized X, with an L2
-penalty on a and b but not on the intercepts.
+**GLM.** α(X) = a₀ + X·a and β(X) = softplus(b₀ + X·b), with the jump also
+γ(X) = softplus(g₀ + X·g), on standardized X, with an L2 penalty on a, b and g but not
+on the intercepts.
 
-**Network.** The trunk sees only X, and two heads give α and z_β. It shows the idea
-most directly:
+**Network.** The trunk sees only X, and two heads give α and z_β (a third head gives z_γ
+with the jump). It shows the idea most directly:
 
 ```python
 class AlphaBetaNet(nn.Module):
@@ -90,9 +97,26 @@ class AlphaBetaNet(nn.Module):
 - **Loss:** binary cross-entropy on the logit (`BCEWithLogitsLoss`).
 - **Regularization:** keep the β head small and use weight decay.
 
-For every learner: β is much more weakly identified than α, so it needs more
-regularization (GLM penalty, GBM early stopping, network weight decay), and its bias
-should be checked per scenario, not only through the overall fit.
+**For every learner: β and γ are weakly identified.** The data contain much less
+information about them than about α:
+
+- **α** is learned from every policy: each one says something about base churn.
+- **β** is learned only from how churn changes with the size of the price change. When
+  the changes are small and customers inelastic, the effect is small against the noise.
+  In the test-design study the slope adds about one point of churn over the whole
+  tested range, and at 100,000 policies the mean β varied by a factor of about 2 between
+  seeds.
+- **γ** is learned only from comparing policies with and without an increase. It trades
+  off against β (a larger jump with a flatter slope gives almost the same churn) and
+  against α when increases go mainly to certain policies.
+
+So many values of β and γ fit the data almost equally well, and a flexible learner
+fills that freedom with noise: it reports differences between policies that are not
+real. Regularization pulls β and γ toward one common value unless the data clearly
+show otherwise: the GLM penalizes the coefficients of X but not the intercept, the GBM
+stops early, and the network uses weight decay on its heads. Too much of it removes
+real differences, as with the untuned network. Check β's bias per scenario, not only
+the overall fit.
 
 ### Extension: a jump for receiving an increase
 
@@ -122,8 +146,8 @@ linear in X and one γ and β for all policies (`models/_start.py`). See
 ## Critical rule: ΔP must not enter the trunk
 
 ΔP may appear in exactly one place: as the multiplier of β (and, with the jump, through
-1[ΔP > 0] as the multiplier of γ). Whatever computes α and β (network trunk, trees,
-linear predictor) must see only X.
+1[ΔP > 0] as the multiplier of γ). Whatever computes α, β and γ (network trunk,
+trees, linear predictor) must see only X.
 
 **Why.** If ΔP is also fed into the trunk (input `[X, ΔP]`), both heads become functions
 of ΔP:
@@ -267,7 +291,8 @@ What is kept:
 - the structure η = α(X) + β(X)·ΔP, with ΔP only as the multiplier of β
 - monotonicity: c > 0 and β̂ > 0, so β > 0
 - the ranking of policies by β
-- any learner can be used if it has `predict_alpha_beta`
+- any learner can be used if it has `predict_alpha_beta` (without the jump; with the
+  jump, use the randomized increase design below)
 
 ### Optional shrinkage (`prior_sd`)
 

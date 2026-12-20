@@ -48,6 +48,7 @@ The first three share one structure, logit p = α(X) + softplus(f(X))·ΔP; only
 for α and β differs. The structure is the method; which learner fits best depends on the
 data (see [APPROACH.md](APPROACH.md), 'Learners'). All models share `fit(X, dP, y)` and
 `predict_proba(X, dP)`; those with a per-policy β also have `predict_alpha_beta(X)`.
+With the jump below, the three α/β learners also have a per-policy γ.
 
 Run all models across all scenarios (results go to `results/`):
 
