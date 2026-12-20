@@ -71,6 +71,11 @@ design a pricing team can actually run, with its costs.
 
 ## Setting
 
+**Contracts.** Multi-year contracts with tacit renewal. The insurer may raise the
+premium during the term; the customer is notified (letter or portal) and may then
+cancel. Receiving a notice at all therefore drives much of the churn: the jump γ (see
+the root [README](../../README.md), 'A jump for receiving an increase').
+
 **Portfolio.** Motor retail, one renewal.
 - Actual premium AP (average CHF 1,000–1,200)
 - Technical premium TP
